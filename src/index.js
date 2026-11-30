@@ -41,7 +41,7 @@ async function fxRate(env) {
 // Keys may come from Worker secrets or from the account Secrets Store bindings.
 async function withStoreKeys(env) {
   const env2 = { ...env };
-  for (const [name, binding] of [['MOUSER_API_KEY', 'MOUSER_KEY_STORE'], ['ELEMENT14_API_KEY', 'ELEMENT14_KEY_STORE']]) {
+  for (const [name, binding] of [['MOUSER_API_KEY', 'MOUSER_KEY_STORE'], ['ELEMENT14_API_KEY', 'ELEMENT14_KEY_STORE'], ['DIGIKEY_CLIENT_ID', 'DIGIKEY_ID_STORE'], ['DIGIKEY_CLIENT_SECRET', 'DIGIKEY_SECRET_STORE']]) {
     if (!env2[name] && env[binding]) { try { env2[name] = await env[binding].get(); } catch { /* binding unavailable */ } }
   }
   return env2;
