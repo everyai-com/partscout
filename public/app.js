@@ -25,6 +25,8 @@ const btn = (t, k = '', attrs = '') => `<button class="btn ${k}" ${attrs}>${t}</
 const alertBox = (kind, title, text, action = '') => `<div class="card alert">${tag(kind === 'ok' ? '✓' : '!', kind === 'ok' ? 'good' : 'warn')}<div><b>${esc(title)}</b> <span class="muted">${esc(text)}</span></div>${action ? `<span class="act">${action}</span>` : ''}</div>`;
 const api = async (u, o) => { const r = await fetch(u, o); const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` })); if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`); return j; };
 const vname = (o) => (o.distributor ? `${o.distributor}` : st.vendors[o.vendor]?.name || o.vendor);
+const BADGE = { lcsc: ['LC', '#1A56DB'], digikey: ['DK', '#CC0000'], mouser: ['MO', '#0B4EA2'], element14: ['e14', '#E35205'], evelta: ['EV', '#5B2C83'], robu: ['RB', '#0E8A5F'] };
+const badge = (o) => { const [t, c] = o.distributor ? [o.distributor.split(/\s/)[0].slice(0, 2).toUpperCase(), '#55554E'] : BADGE[o.vendor] || ['•', '#888']; return `<span class="vb" style="background:${c}">${esc(t)}</span>`; };
 const vsub = (o) => (o.distributor ? 'via Octopart' : '');
 const groupOf = (o) => (o.distributor ? `octopart|${o.distributor}` : o.vendor);
 const groupName = (g) => (g.startsWith('octopart|') ? g.split('|')[1] : st.vendors[g]?.name || g);
@@ -55,7 +57,9 @@ function solve() {
   const pick = {};
   const cheapest = (rows) => [...rows].sort((a, b) => oosPenalty(a) + a.cost.total - oosPenalty(b) - b.cost.total)[0];
   const fastest = (rows) => [...rows].sort((a, b) => days(a) - days(b) || a.cost.total - b.cost.total)[0];
-  cands.forEach((rows, i) => { if (rows?.length) pick[i] = st.mode === 'fastest' ? fastest(rows) : cheapest(rows); });
+  cands.forEach((rows, i) => { if (rows?.length) pick[i] = cheapest(rows); });
+  // Fastest = the earliest date the whole set can arrive; within it, buy cheapest (shipping-aware below).
+  const bottleneck = Math.max(0, ...cands.filter((r) => r?.length).map((rows) => days(fastest(rows))));
   if (st.mode === 'fewest') {
     const left = new Set(cands.map((r, i) => (r?.length ? i : -1)).filter((i) => i >= 0)); const chosen = new Set();
     while (left.size) {
@@ -66,17 +70,19 @@ function solve() {
       for (const i of [...left]) if (cands[i].some((r) => groupOf(r.o) === best[0] && r.cost.inStock !== false)) left.delete(i);
     }
     cands.forEach((rows, i) => { const inSet = rows?.filter((r) => chosen.has(groupOf(r.o))); if (inSet?.length) pick[i] = cheapest(inSet); });
-  } else if (st.mode !== 'fastest') {
+  } else {
     // Shipping-aware passes: a vendor's per-order shipping only counts if no other line already uses it.
     for (let pass = 0; pass < 3; pass++) cands.forEach((rows, i) => {
       if (!rows?.length) return;
       const used = new Set(); Object.entries(pick).forEach(([k, r]) => { if (+k !== i && r) used.add(groupOf((manual(k, cands) || r).o)); });
       let pool = rows;
-      if (st.mode === 'deadline') { const fit = rows.filter((r) => days(r) <= dl && r.cost.inStock !== false); pool = fit.length ? fit : [fastest(rows)]; }
+      const lim = st.mode === 'deadline' ? dl : st.mode === 'fastest' ? bottleneck : null;
+      if (lim != null) { const fit = rows.filter((r) => days(r) <= lim && r.cost.inStock !== false); pool = fit.length ? fit : [fastest(rows)]; }
       const sc = (r) => r.cost.total + oosPenalty(r) + (used.has(groupOf(r.o)) ? 0 : shipOf(r));
       pick[i] = [...pool].sort((a, b) => sc(a) - sc(b))[0];
     });
   }
+  st.solvedDays = [bottleneck];
   return st.lines.map((l, i) => {
     const rows = cands[i]; if (!rows) return { pending: true };
     if (!rows.length) return { row: null, cands: rows, kind: 'none' };
@@ -94,11 +100,11 @@ function reasonFor(i, row, rows, pick, cands, dl) {
   if (row.cost.inStock === false) return { reason: `Not enough stock (${(row.o.stock ?? 0).toLocaleString()})`, kind: 'warn' };
   if (st.mode === 'deadline' && days(row) > dl) return { reason: row.cost.days == null ? 'Arrival unknown' : `Late: arrives ${fmtDate(arrive(row.cost.days))}`, kind: 'warn' };
   if (enough.length === 1 && rows.length > 1) return { reason: `Only ${name} has ${n.toLocaleString()}`, kind: 'warn' };
-  if (st.mode === 'fastest') return { reason: row.o.origin === 'india' ? `Local, ${row.cost.days} days` : `Fastest, ${fmtDate(arrive(row.cost.days))}`, kind: '' };
+  if (st.mode === 'fastest') { const quickest = Math.min(...enough.map(days)); if (days(row) === quickest) return { reason: row.o.origin === 'india' && row.o.vendor !== 'digikey' && row.o.vendor !== 'mouser' ? `Local, ${row.cost.days} days` : `Fastest, ${fmtDate(arrive(row.cost.days))}`, kind: '' }; return { reason: `Cheapest that still makes ${fmtDate(arrive(Math.max(...st.solvedDays || [days(row)])))}`, kind: '' }; }
   if (st.mode === 'deadline') { const fit = enough.filter((r) => days(r) <= dl); if (fit.length === 1) return { reason: `Only stock before ${fmtDate(new Date(st.needBy))}`, kind: '' }; }
   const sorted = [...enough].sort((a, b) => a.cost.total - b.cost.total);
   if (sorted[0] === row) {
-    const next = sorted.find((r) => groupOf(r.o) !== g);
+    const next = sorted.find((r) => groupOf(r.o) !== g && r.cost.orderQty <= Math.max(need(st.lines[i]) * 2, row.cost.orderQty));
     if (next && next.cost.total - row.cost.total > 1000) return { reason: `Saves ${kinr(next.cost.total - row.cost.total)} vs ${vname(next.o)}`, kind: '' };
     return { reason: sharedWith ? `Cheapest, ships with ${name} order` : 'Cheapest in stock', kind: '' };
   }
@@ -247,7 +253,7 @@ const VIEWS = {
       ${s.row ? `<div style="margin-top:16px">${tag('Picked: ' + vname(s.row.o), s.kind)}<div style="margin-top:8px" class="muted">${esc(s.reason)}.</div></div>` : ''}
       <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">${i > 0 ? btn('← Prev', 'sm', 'data-a="prev"') : ''}${i < st.lines.length - 1 ? btn('Next →', 'sm', 'data-a="next"') : ''}</div></div>`;
     const deepVendors = Object.keys(dq);
-    const canDeep = (st.quotes[l.mpn]?.results || []).filter((r) => r.deep && r.status === 'needs_key');
+    const canDeep = ['digikey', 'mouser', 'element14'];
     let right = '';
     if (!s.row || deepVendors.length) {
       const res = deepVendors.flatMap((v) => (dq[v].status === 'done' ? (st.quotes[l.mpn].results.find((r) => r.vendor === v)?.offers || []).map((o) => ({ v, o })) : []));
@@ -263,7 +269,7 @@ const VIEWS = {
       const per = (r) => r.cost.total / r.cost.orderQty;
       const mxp = Math.max(...rows.map(per));
       const bars = rows.map((r) => { const on = r.key === s.row.key; const d = arrive(r.cost.days);
-        return `<div class="brow" data-use="${esc(r.key)}" style="cursor:pointer"><div><b>${esc(vname(r.o))}</b><div class="muted" style="font-size:12px">${esc(vsub(r.o) || r.o.sku || '')}</div></div><div class="b ${on ? 'pk' : ''} ${r.cost.inStock === false ? 'hatch' : ''}" style="width:${Math.max(4, (100 * per(r)) / mxp).toFixed(0)}%"></div>
+        return `<div class="brow" data-use="${esc(r.key)}" style="cursor:pointer"><div style="display:flex;gap:8px;align-items:center">${badge(r.o)}<div><b>${esc(vname(r.o))}</b><div class="muted" style="font-size:12px">${esc(vsub(r.o) || r.o.sku || '')}</div></div></div><div class="b ${on ? 'pk' : ''} ${r.cost.inStock === false ? 'hatch' : ''}" style="width:${Math.max(4, (100 * per(r)) / mxp).toFixed(0)}%"></div>
           <span class="num" style="text-align:right">${inr(per(r))}</span><span style="color:${r.cost.inStock === false ? 'var(--c-warn)' : 'var(--c-good)'}">${d ? fmtDate(d) : '—'}</span><span class="muted hide-m" style="text-align:right">${r.o.stock == null ? '?' : r.o.stock.toLocaleString()}</span>
           <span class="hide-m" style="text-align:right">${on ? tag('picked') : `<a href="${esc(r.o.url)}" target="_blank" rel="noopener" class="muted" onclick="event.stopPropagation()">open ↗</a>`}</span></div>`; }).join('');
       const b = s.row.o; const sorted = [...b.priceBreaks].sort((x, y) => x.qty - y.qty); const applies = [...sorted].reverse().find((x) => s.row.cost.orderQty >= x.qty) || sorted[0];
@@ -301,16 +307,16 @@ function pickRow(i) {
   if (s.pending) return `<div class="card prow">${id}<div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`;
   if (!s.row) {
     const dq = st.deep[l.mpn] || {}; const running = Object.values(dq).some((d) => d.status === 'running');
-    const canDeep = (st.quotes[l.mpn]?.results || []).some((r) => r.deep && r.status === 'needs_key');
+    const canDeep = true;
     return `<div class="card prow warnb" data-i="${i}">${id}<div class="pk">${tag('No offer', 'warn')}<div style="font-size:20px;font-weight:600;margin-top:6px">${running ? 'Searching vendor sites…' : Object.keys(dq).length ? 'Not found by deep search' : 'Not listed by any vendor we reach'}</div><div class="muted">${running ? 'About 2 min per vendor' : 'Deep search reads DigiKey, Mouser, element14 sites, about 2 min'}</div></div>
       <div>${canDeep && !running ? btn('Deep search', 'ink', `data-deep="${i}"`) : running ? tag('searching', 'plain') : ''}</div><div class="lt"><div class="n">—</div></div></div>`;
   }
   const r = s.row; const d = arrive(r.cost.days);
   const alts = alternatives(s).map((a) => { const dd = a.cost.total - r.cost.total; const ad = arrive(a.cost.days);
-    return `<div class="a"><span>${esc(vname(a.o))}</span><span class="d">${dd >= 0 ? '+' : '−'}${inr(Math.abs(dd), 0)} · ${ad ? fmtDate(ad) : '?'}</span></div>`; }).join('');
+    return `<div class="a"><span>${badge(a.o)}${esc(vname(a.o))}</span><span class="d">${dd >= 0 ? '+' : '−'}${inr(Math.abs(dd), 0)} · ${ad ? fmtDate(ad) : '—'}</span></div>`; }).join('');
   return `<div class="card prow ${s.kind === 'warn' ? 'warnb' : ''}" data-i="${i}">${id}
-    <div class="pk">${tag(s.reason, s.kind)}<div style="display:flex;align-items:baseline;gap:10px;margin-top:6px;flex-wrap:wrap"><span class="vend">${esc(vname(r.o))}</span><span class="num" style="font-size:15px">${inr(r.cost.total / r.cost.orderQty)}/u</span>${vsub(r.o) ? `<span class="muted" style="font-size:12px">${vsub(r.o)}</span>` : ''}</div>
-    <div class="meta">${r.o.stock == null ? 'stock ?' : r.o.stock.toLocaleString() + ' in stock'} · arrives ${d ? fmtDate(d) : '?'} · MOQ ${Math.max(r.o.moq || 1, 1).toLocaleString()}</div></div>
+    <div class="pk">${tag(s.reason, s.kind)}<div style="display:flex;align-items:baseline;gap:10px;margin-top:6px;flex-wrap:wrap"><span class="vend">${badge(r.o)}${esc(vname(r.o))}</span><span class="num" style="font-size:15px">${inr(r.cost.total / r.cost.orderQty)}/u</span>${vsub(r.o) ? `<span class="muted" style="font-size:12px">${vsub(r.o)}</span>` : ''}</div>
+    <div class="meta">${r.o.stock == null ? 'stock not shown' : r.o.stock.toLocaleString() + ' in stock'} · arrives ${d ? fmtDate(d) : 'date unknown'} · MOQ ${Math.max(r.o.moq || 1, 1).toLocaleString()}</div></div>
     <div class="alts">${alts ? `<div class="or">OR</div>${alts}` : '<div class="or">only offer</div>'}</div>
     <div class="lt"><div class="n">${inr(r.cost.total, 0)}</div><div class="l">line total</div></div></div>`;
 }
@@ -396,7 +402,7 @@ async function fetchAll(refresh = false) {
 
 async function deepSearch(mpn) {
   const qte = st.quotes[mpn]; if (!qte) return;
-  const targets = qte.results.filter((r) => r.deep && r.status === 'needs_key').map((r) => r.vendor);
+  const targets = ['digikey', 'mouser', 'element14'];
   const d = (st.deep[mpn] ??= {});
   await Promise.all(targets.map(async (vendor) => {
     if (d[vendor]?.status === 'running') return;
@@ -404,7 +410,7 @@ async function deepSearch(mpn) {
     try {
       let r = await api('/api/deep', { method: 'POST', body: JSON.stringify({ vendor, mpn }) });
       while (r.status === 'running') { d[vendor] = r; render(); await new Promise((s) => setTimeout(s, 8000)); r = await api(`/api/deep?vendor=${vendor}&mpn=${encodeURIComponent(mpn)}`); }
-      if (r.status === 'done') { const k = qte.results.findIndex((x) => x.vendor === vendor); qte.results[k] = { ...r.result, deep: true }; d[vendor] = { status: 'done' }; }
+      if (r.status === 'done') { const k = qte.results.findIndex((x) => x.vendor === vendor); const prev = qte.results[k]; qte.results[k] = { ...r.result, offers: [...(prev?.offers || []), ...r.result.offers], deep: true }; d[vendor] = { status: 'done' }; }
       else d[vendor] = { status: 'error', note: r.note || 'Agent run failed' };
     } catch (e) { d[vendor] = { status: 'error', note: e.message }; }
     render();

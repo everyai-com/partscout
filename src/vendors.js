@@ -5,7 +5,7 @@ export const VENDORS = {
   lcsc:      { name: 'LCSC',          origin: 'import', currency: 'USD', shipDays: [6, 10], ship: { cost: 20, freeOver: null } },
   digikey:   { name: 'DigiKey',       origin: 'india',  currency: 'INR', shipDays: [3, 5],  ship: { cost: 1700, freeOver: 4000 } }, // INR DDP; shipping is an estimate
   mouser:    { name: 'Mouser',        origin: 'india',  currency: 'INR', shipDays: [4, 6],  ship: { cost: 1700, freeOver: 4000 } }, // INR DDP; shipping is an estimate
-  element14: { name: 'element14 IN',  origin: 'india',  currency: 'INR', shipDays: [4, 7],  ship: { cost: 150, freeOver: 1000 } },
+  element14: { name: 'element14',  origin: 'india',  currency: 'INR', shipDays: [4, 7],  ship: { cost: 150, freeOver: 1000 } },
   evelta:    { name: 'Evelta',        origin: 'india',  currency: 'INR', shipDays: [2, 5],  ship: { cost: 99, freeOver: 1500 } },
   octopart:  { name: 'Octopart',      origin: 'import', currency: 'USD', shipDays: [5, 8],  ship: { cost: 25, freeOver: 150 } },
   robu:      { name: 'Robu',          origin: 'india',  currency: 'INR', shipDays: [3, 6],  ship: { cost: 99, freeOver: 999 } },
@@ -205,7 +205,7 @@ async function element14(mpn, env) {
 
 // ---------- Octopart search page (plain TinyFish fetch): per-distributor stock + USD price breaks ----------
 // Franchised distributors only; brokers/marketplaces on Octopart are skipped.
-const AUTHORISED = /^(Digi-?Key|Mouser|Arrow|Avnet|Newark|Farnell|element14|Future Electronics|Verical|TTI|RS|Allied|TME|Rutronik|Schukat|Chip One Stop|Sager|Master Electronics|Heilind|Bisco|Onlinecomponents|Rochester)/i;
+const AUTHORISED = /^(Arrow|Avnet|Newark|Future Electronics|Verical|TTI|RS|Allied|TME|Rutronik|Schukat|Chip One Stop|Sager|Master Electronics|Heilind|Bisco|Onlinecomponents|Rochester)/i;
 const CUR = /^(USD|EUR|GBP|INR|CNY|JPY|CAD|AUD)$/;
 const isNum = (l) => /^[\d,]+(\.\d+)?$/.test(l);
 export function parseOctopart(text, mpn) {
