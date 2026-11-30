@@ -190,7 +190,7 @@ export async function agentStart(env, vendor, mpn) {
   const r = await fetch('https://agent.tinyfish.ai/v1/automation/run-async', {
     method: 'POST', headers: { 'X-API-Key': env.TINYFISH_API_KEY, 'content-type': 'application/json' },
     body: JSON.stringify({ url: AGENT_SITES[vendor](mpn), browser_profile: 'stealth',
-      goal: `Find the electronic component with manufacturer part number exactly "${mpn}". If the search lands on a list, open the exact matching product. Read stock, minimum order, order multiple, factory lead time, and every quantity price break. Return only JSON shaped like ${AGENT_SCHEMA}. Prices as plain numbers in the currency shown. If not found return {"offers":[]}.` }),
+      goal: `Find the electronic component with manufacturer part number exactly "${mpn}". If the search lands on a list, open the exact matching product. Read stock, minimum order, order multiple, factory lead time, and every quantity price break. Return only JSON shaped like ${AGENT_SCHEMA}. Prices as plain numbers in the currency shown; the price table is usually under a 'Pricing' section, check each packaging option (Cut Tape first). Use null rather than 0 for anything you cannot read. If not found return {"offers":[]}.` }),
   });
   const j = await r.json();
   if (!j.run_id) throw new Error(j.error?.message || j.error || `agent ${r.status}`);
@@ -214,6 +214,6 @@ export async function agentPoll(env, vendor, mpn, runId) {
     stock: num(o.stock), moq: num(o.moq) || 1, mult: num(o.mult) || 1, leadDays: o.lead_weeks ? num(o.lead_weeks) * 7 : null,
     currency: /USD|\$/i.test(o.currency) ? 'USD' : 'INR', origin: VENDORS[vendor].origin, gstIncluded: false, via: 'agent',
     priceBreaks: (o.price_breaks || []).map((b) => ({ qty: num(b.qty) || 1, price: num(b.price) })).filter((b) => b.price),
-  })).filter((o) => o.priceBreaks.length);
+  }));
   return { status: 'done', offers };
 }
