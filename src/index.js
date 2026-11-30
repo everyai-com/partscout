@@ -19,7 +19,10 @@ async function quoteVendor(env, vendor, mpn, refresh) {
     const offers = await a.run(mpn, env);
     res = { vendor, status: offers.length ? 'ok' : 'none', offers };
   } catch (e) {
-    return { vendor, status: 'error', offers: [], note: String(e.message || e).slice(0, 200) };
+    const note = String(e.message || e).slice(0, 200);
+    // Vendor down: fall back to the last cached prices, however old, and say so.
+    if (row) return { ...JSON.parse(row.json), status: 'error', stale: row.fetched_at, note };
+    return { vendor, status: 'error', offers: [], note };
   }
   await env.DB.prepare('INSERT OR REPLACE INTO offers_cache (vendor, mpn, fetched_at, json) VALUES (?,?,?,?)').bind(vendor, key, Date.now(), JSON.stringify(res)).run();
   return res;
