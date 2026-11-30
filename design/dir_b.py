@@ -3,7 +3,7 @@ from data import BOM, VENDORS, BOARDS, offers, inr
 
 O = offers()
 VN = [v[0] for v in VENDORS]
-HEAD = '<meta charset="utf-8"><style>*{box-sizing:border-box}</style>'
+HEAD = '<meta charset="utf-8"><style>@font-face{font-family:"Apfel Grotezk";src:url("https://doop.design/a/Tf81LPceq-.woff2") format("woff2");font-weight:400}@font-face{font-family:"Apfel Grotezk";src:url("https://doop.design/a/t7pdozyQDZ.woff2") format("woff2");font-weight:500}@font-face{font-family:"Ortica Linear";src:url("https://doop.design/a/1u-crIkWcv.woff2") format("woff2");font-weight:300}*{box-sizing:border-box}</style>'
 BASE = "margin:0;background:var(--b-ground);color:var(--b-ink);font-family:var(--b-sans);font-size:15px;line-height:1.55"
 LBL = "font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--b-muted)"
 MONO = "font-family:var(--b-sans);font-variant-numeric:tabular-nums"
