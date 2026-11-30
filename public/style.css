@@ -87,7 +87,7 @@ td{padding:8px 12px;border-top:1px solid var(--c-line)}
 .brow .b{height:22px;border-radius:6px;background:var(--c-ground)}.brow .b.pk{background:var(--c-pick)}
 .brow .b.hatch{background:repeating-linear-gradient(45deg,#eee,#eee 4px,#fff 4px,#fff 8px)}
 .breaks{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-.breaks div{flex:1;min-width:80px;text-align:center;padding:10px;border-radius:10px;background:var(--c-ground)}.breaks div.on{background:var(--c-pick)}
+.breaks>div{flex:1;min-width:80px;text-align:center;padding:10px;border-radius:10px;background:var(--c-ground)}.breaks>div.on{background:var(--c-pick)}
 .breaks .q{color:var(--c-muted);font-size:12px}
 .dres{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px;margin-bottom:8px}
 /* summary */
