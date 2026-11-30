@@ -21,15 +21,15 @@ function scoreHeader(h, field) {
 
 // rows: array of arrays. Returns { headerRow, map: {field: colIndex} }
 export function detectColumns(rows) {
-  let best = { headerRow: 0, map: {}, score: -1 };
+  let best = { headerRow: 0, map: {}, conf: {}, score: -1 };
   for (let r = 0; r < Math.min(rows.length, 15); r++) {
-    const map = {}; let score = 0; const used = new Set();
+    const map = {}, conf = {}; let score = 0; const used = new Set();
     for (const field of Object.keys(SYN)) {
       let top = { i: -1, s: 0 };
       rows[r].forEach((h, i) => { const s = scoreHeader(h, field); if (s > top.s && !used.has(i)) top = { i, s }; });
-      if (top.i >= 0) { map[field] = top.i; used.add(top.i); score += top.s; }
+      if (top.i >= 0) { map[field] = top.i; conf[field] = top.s === 3 ? 99 : 82; used.add(top.i); score += top.s; }
     }
-    if (score > best.score) best = { headerRow: r, map, score };
+    if (score > best.score) best = { headerRow: r, map, conf, score };
   }
   // No MPN header? pick the column whose values look most like part numbers.
   if (best.map.mpn === undefined) {
@@ -41,7 +41,7 @@ export function detectColumns(rows) {
       const s = body.filter((r) => /^[A-Z0-9][A-Z0-9\-_.\/#+]{4,}$/i.test(String(r[i] ?? '').trim()) && /\d/.test(r[i]) && /[A-Z]/i.test(r[i])).length;
       if (s > top.s) top = { i, s };
     }
-    if (top.i >= 0) best.map.mpn = top.i;
+    if (top.i >= 0) { best.map.mpn = top.i; best.conf.mpn = 70; }
   }
   return best;
 }
