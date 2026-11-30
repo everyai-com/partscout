@@ -5,41 +5,53 @@
 <link rel="stylesheet" href="/style.css">
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head><body>
-<header><h1>PartScout</h1><span class="muted">Upload a BOM, compare vendors on landed cost and lead time, pick per line.</span></header>
+<header>
+  <div class="brand">Part<b>Scout</b></div><span class="tag">BOM sourcing · The Founding Co</span>
+  <div class="spacer"></div><div id="vendor-status" class="chips"></div>
+</header>
+<main>
+<div id="global-err" class="err hidden"></div>
 
 <section id="step-upload" class="card">
-  <h2>1. BOM</h2>
-  <div class="row">
-    <input type="file" id="file" accept=".xlsx,.xls,.csv">
-    <button id="sample" class="ghost">Load sample 15-line BOM</button>
-    <label>Boards <input type="number" id="builds" value="10" min="1" style="width:6em"></label>
+  <h2>Source a BOM</h2>
+  <p class="lede">Drop an Excel or CSV bill of materials. We find the part numbers, fetch offers from every vendor, and price each line landed in India.</p>
+  <label class="drop" id="drop"><input type="file" id="file" accept=".xlsx,.xls,.csv"><span class="big">Drop a BOM here, or click to choose</span><span class="muted small">.xlsx, .xls or .csv — any column order</span></label>
+  <div class="row wrap" style="margin-top:12px">
+    <button id="sample" class="ghost">Try the sample 15-line BOM</button>
+    <div class="spacer"></div>
+    <label class="muted">Boards to build <input type="number" id="builds" value="10" min="1" style="width:6em"></label>
   </div>
-  <div id="vendor-status" class="muted small"></div>
 </section>
 
 <section id="step-map" class="card hidden">
-  <h2>2. Columns <span class="muted small">(auto-detected — check and fix)</span></h2>
-  <div id="mapping" class="row wrap"></div>
+  <h2>Check the columns</h2>
+  <p class="lede">Detected automatically. Change any that look wrong, then fetch.</p>
+  <div id="mapping"></div>
   <div id="preview"></div>
-  <div class="row"><button id="fetch">Fetch offers</button><span id="progress" class="muted"></span></div>
+  <div class="row"><button id="fetch">Fetch offers</button><div class="progress"><div id="bar" style="width:0"></div></div><span id="progress" class="muted small"></span></div>
 </section>
 
-<section id="step-results" class="card hidden">
-  <h2>3. Compare &amp; pick</h2>
-  <div class="row wrap controls">
-    <label>Optimise <select id="mode"><option value="cheapest">Cheapest landed</option><option value="fastest">Fastest</option><option value="deadline">Cheapest within deadline</option></select></label>
-    <label>Deadline (days) <input type="number" id="deadline" value="7" min="1" style="width:5em"></label>
-    <label><input type="checkbox" id="f-stock"> In stock only</label>
-    <label>Max lead (days) <input type="number" id="f-lead" placeholder="any" style="width:5em"></label>
-    <label>Max unit ₹ <input type="number" id="f-cost" placeholder="any" style="width:6em"></label>
-    <label>Vendors <span id="f-vendors"></span></label>
-    <button id="autopick" class="ghost">Re-pick all</button>
+<section id="step-results" class="hidden">
+  <div class="stats" id="stats"></div>
+  <div class="card" style="padding-top:8px">
+    <div class="controls">
+      <div class="seg" id="mode"><button data-m="cheapest" class="on">Cheapest</button><button data-m="fastest">Fastest</button><button data-m="deadline">Cheapest by deadline</button></div>
+      <label>Deadline <input type="number" id="deadline" value="7" min="1" style="width:4.5em"> days</label>
+      <label><input type="checkbox" id="f-stock"> In stock</label>
+      <label>Lead ≤ <input type="number" id="f-lead" placeholder="any" style="width:4.5em"> d</label>
+      <label>Unit ≤ ₹<input type="number" id="f-cost" placeholder="any" style="width:5.5em"></label>
+      <span id="f-vendors" class="chips"></span>
+      <div class="spacer"></div>
+      <button id="deep-all" class="ghost tiny" title="Browser agent search on DigiKey / Mouser / element14 for lines with no offer">Deep search missing</button>
+      <button id="autopick" class="ghost tiny">Reset picks</button>
+    </div>
+    <div class="tablewrap"><table id="results"><thead><tr><th></th><th>Part</th><th class="num">Need</th><th>Picked vendor</th><th class="num">Unit</th><th class="num">Landed</th><th class="num">Days</th><th>Sources</th></tr></thead><tbody></tbody></table></div>
+    <h3>Order by vendor</h3>
+    <div class="tablewrap" id="summary"></div>
+    <div class="row wrap" style="margin-top:16px"><button id="export-xlsx">Export Excel</button><button id="export-csv" class="ghost">CSV</button><button id="save" class="ghost">Save &amp; share</button><span id="saved" class="muted small"></span></div>
+    <p class="foot">Landed = goods + tax. Imports: BCD 10% + SWS 10% of BCD + IGST 18%. Indian stores: GST 18% unless included. Shipping is per vendor order, waived above each vendor's free threshold. USD→INR <span id="fx"></span>. Offers cached 24h. Deep search drives a real browser on vendor sites (≈1–3 min per part).</p>
   </div>
-  <table id="results"><thead><tr><th></th><th>MPN</th><th>Need</th><th>Pick</th><th>Unit ₹</th><th>Landed ₹</th><th>Days</th><th>Offers</th></tr></thead><tbody></tbody></table>
-  <h3>Order summary</h3>
-  <div id="summary"></div>
-  <div class="row"><button id="export-xlsx">Export Excel</button><button id="export-csv" class="ghost">Export CSV</button><button id="save" class="ghost">Save &amp; share link</button><span id="saved" class="muted"></span></div>
-  <p class="muted small">Landed = goods + tax. Imports: BCD 10% + SWS 10% of BCD + IGST 18%. Indian stores: GST 18% unless the price includes it. Shipping is per vendor order (in summary). USD→INR at <span id="fx"></span>. Prices cached 24h.</p>
 </section>
+</main>
 <script type="module" src="/app.js"></script>
 </body></html>

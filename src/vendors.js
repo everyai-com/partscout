@@ -51,7 +51,7 @@ async function lcsc(mpn) {
           priceBreaks: p.productPriceList.map((b) => ({ qty: b.ladder, price: b.usdPrice })) };
       }
     } catch { /* keep jlcsearch data */ }
-    offers.push(o);
+    if (o.priceBreaks.length) offers.push(o);
   }
   return offers;
 }
@@ -177,3 +177,43 @@ export const ADAPTERS = {
   evelta: { run: evelta, ready: needKey('TINYFISH_API_KEY'), keys: 'TINYFISH_API_KEY' },
   robu: { run: robu, ready: needKey('TINYFISH_API_KEY'), keys: 'TINYFISH_API_KEY' },
 };
+
+// ---------- TinyFish agent (stealth browser) for sites that block plain fetch ----------
+export const AGENT_SITES = {
+  mouser: (mpn) => `https://www.mouser.in/c/?q=${encodeURIComponent(mpn)}`,
+  digikey: (mpn) => `https://www.digikey.in/en/products/result?keywords=${encodeURIComponent(mpn)}`,
+  element14: (mpn) => `https://in.element14.com/search?st=${encodeURIComponent(mpn)}`,
+};
+const AGENT_SCHEMA = '{"offers":[{"mpn":"","manufacturer":"","description":"","sku":"","url":"","stock":0,"moq":1,"mult":1,"lead_weeks":null,"currency":"INR or USD","price_breaks":[{"qty":1,"price":0}]}]}';
+
+export async function agentStart(env, vendor, mpn) {
+  const r = await fetch('https://agent.tinyfish.ai/v1/automation/run-async', {
+    method: 'POST', headers: { 'X-API-Key': env.TINYFISH_API_KEY, 'content-type': 'application/json' },
+    body: JSON.stringify({ url: AGENT_SITES[vendor](mpn), browser_profile: 'stealth',
+      goal: `Find the electronic component with manufacturer part number exactly "${mpn}". If the search lands on a list, open the exact matching product. Read stock, minimum order, order multiple, factory lead time, and every quantity price break. Return only JSON shaped like ${AGENT_SCHEMA}. Prices as plain numbers in the currency shown. If not found return {"offers":[]}.` }),
+  });
+  const j = await r.json();
+  if (!j.run_id) throw new Error(j.error?.message || j.error || `agent ${r.status}`);
+  return j.run_id;
+}
+
+function findJson(x) {
+  if (!x) return null;
+  if (typeof x === 'object') return x.offers ? x : findJson(x.result || x.output || x.data || JSON.stringify(x));
+  const m = String(x).match(/\{[\s\S]*\}/);
+  try { const o = JSON.parse(m?.[0] || 'null'); return o?.offers ? o : (o ? findJson(o.result || o.output) : null); } catch { return null; }
+}
+
+export async function agentPoll(env, vendor, mpn, runId) {
+  const j = await fetch(`https://agent.tinyfish.ai/v1/runs/${runId}`, { headers: { 'X-API-Key': env.TINYFISH_API_KEY } }).then((r) => r.json());
+  if (['PENDING', 'RUNNING', 'QUEUED'].includes(j.status)) return { status: 'running', steps: j.steps?.length || 0 };
+  if (j.status !== 'COMPLETED') return { status: 'error', note: String(j.error?.message || j.error || j.status).slice(0, 200) };
+  const data = findJson(j.result);
+  const offers = (data?.offers || []).filter((o) => norm(o.mpn).includes(norm(mpn)) || norm(mpn).includes(norm(o.mpn))).map((o) => ({
+    vendor, mpn: o.mpn || mpn, manufacturer: o.manufacturer || '', description: o.description || '', sku: o.sku || '', url: o.url || AGENT_SITES[vendor](mpn),
+    stock: num(o.stock), moq: num(o.moq) || 1, mult: num(o.mult) || 1, leadDays: o.lead_weeks ? num(o.lead_weeks) * 7 : null,
+    currency: /USD|\$/i.test(o.currency) ? 'USD' : 'INR', origin: VENDORS[vendor].origin, gstIncluded: false, via: 'agent',
+    priceBreaks: (o.price_breaks || []).map((b) => ({ qty: num(b.qty) || 1, price: num(b.price) })).filter((b) => b.price),
+  })).filter((o) => o.priceBreaks.length);
+  return { status: 'done', offers };
+}
