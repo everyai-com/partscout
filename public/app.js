@@ -274,7 +274,7 @@ const VIEWS = {
       const mxp = Math.max(...rows.map(per));
       const bars = rows.map((r) => { const on = r.key === s.row.key; const d = arrive(r.cost.days);
         return `<div class="brow" data-use="${esc(r.key)}" style="cursor:pointer"><div style="display:flex;gap:8px;align-items:center">${badge(r.o)}<div><b>${esc(vname(r.o))}</b><div class="muted" style="font-size:12px">${esc(vsub(r.o) || r.o.sku || '')}</div></div></div><div class="b ${on ? 'pk' : ''} ${r.cost.inStock === false ? 'hatch' : ''}" style="width:${Math.max(4, (100 * per(r)) / mxp).toFixed(0)}%"></div>
-          <span class="num" style="text-align:right">${inr(per(r))}</span><span style="color:${r.cost.inStock === false ? 'var(--c-warn)' : 'var(--c-good)'}">${d ? fmtDate(d) : '—'}</span><span class="muted hide-m" style="text-align:right">${r.o.stock == null ? '?' : r.o.stock.toLocaleString()}</span>
+          <span class="num" style="text-align:right">${inr(per(r))}</span><span style="color:${r.cost.inStock === false ? 'var(--c-warn)' : 'var(--c-good)'}">${d ? fmtDate(d) : '—'}</span><span class="muted hide-m" style="text-align:right">${r.o.stock == null ? '—' : r.o.stock.toLocaleString()}</span>
           <span class="hide-m" style="text-align:right">${on ? tag('picked') : `<a href="${esc(r.o.url)}" target="_blank" rel="noopener" class="muted" onclick="event.stopPropagation()">open ↗</a>`}</span></div>`; }).join('');
       const b = s.row.o; const sorted = [...b.priceBreaks].sort((x, y) => x.qty - y.qty); const applies = [...sorted].reverse().find((x) => s.row.cost.orderQty >= x.qty) || sorted[0];
       const fx = b.currency === 'USD' ? st.usdInr : 1;
