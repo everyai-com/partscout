@@ -141,6 +141,9 @@ async function digikey(mpn, env) {
 }
 
 async function mouser(mpn, env) {
+  return (await mouserRaw(mpn, env)).filter((o) => o.priceBreaks.length);
+}
+async function mouserRaw(mpn, env) {
   const r = await fetch(`https://api.mouser.com/api/v1/search/partnumber?apiKey=${env.MOUSER_API_KEY}&countryCode=IN`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ SearchByPartRequest: { mouserPartNumber: mpn, partSearchOptions: 'Exact' } }),
@@ -151,9 +154,9 @@ async function mouser(mpn, env) {
   const parts = (j.SearchResults?.Parts || []).filter((p) => norm(p.ManufacturerPartNumber) === norm(mpn));
   return parts.slice(0, 2).map((p) => ({
     vendor: 'mouser', mpn: p.ManufacturerPartNumber, manufacturer: p.Manufacturer, description: p.Description, sku: p.MouserPartNumber,
-    url: p.ProductDetailUrl, stock: num(p.AvailabilityInStock) ?? 0, mpnMouser: undefined, moq: num(p.Min) || 1, mult: num(p.Mult) || 1,
+    url: p.ProductDetailUrl, stock: num(p.AvailabilityInStock) ?? num(String(p.Availability || '').match(/^[\\d,]+/)?.[0]) ?? 0, moq: num(p.Min) || 1, mult: num(p.Mult) || 1,
     // Mouser India quotes INR delivered duty paid: only GST is added on top.
-    leadDays: num(p.LeadTime), currency: /INR/i.test(p.PriceBreaks?.[0]?.Currency) ? 'INR' : 'USD',
+    leadDays: num(p.LeadTime) || null, currency: /INR/i.test(p.PriceBreaks?.[0]?.Currency) ? 'INR' : 'USD',
     origin: /INR/i.test(p.PriceBreaks?.[0]?.Currency) ? 'india' : 'import', gstIncluded: false, note: 'Mouser India, DDP',
     priceBreaks: (p.PriceBreaks || []).map((b) => ({ qty: b.Quantity, price: num(b.Price) })).filter((b) => b.price),
   }));
