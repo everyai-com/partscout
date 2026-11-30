@@ -9,7 +9,7 @@ directory = "public"
 [[d1_databases]]
 binding = "DB"
 database_name = "partscout"
-database_id = "REPLACE_ME"
+database_id = "da2c5fa3-554c-4f2a-939e-9b2fceae2bd1"
 
 [vars]
 USD_INR = "84.5"
