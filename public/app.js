@@ -72,6 +72,7 @@ $('#fetch').onclick = async () => {
   $('#fetch').disabled = false;
 };
 
+const vname = (o) => o.distributor ? `${o.distributor} · via Octopart` : st.vendors[o.vendor]?.name;
 const need = (l) => l.qty * (+$('#builds').value || 1);
 function filters() {
   return { stock: $('#f-stock').checked, lead: +$('#f-lead').value || null, cost: +$('#f-cost').value || null,
@@ -101,12 +102,12 @@ function render() {
       return `<span class="chip ${cls}" title="${esc(d?.note || r.note || '')}"><i></i>${esc(label)}</span>`; }).join('') : '<span class="chip run"><i></i>fetching</span>';
     const canDeep = q && (q.results || []).some((r) => r.deep && !dq[r.vendor]);
     h += `<tr class="line" data-i="${i}"><td>${st.open.has(i) ? '▾' : '▸'}</td><td><div class="mpn">${esc(l.mpn)}</div><div class="desc">${esc([l.manufacturer, l.description].filter(Boolean).join(' · '))}</div></td><td class="num">${need(l)}</td>
-      <td>${p ? `<span class="vend">${esc(st.vendors[p.o.vendor].name)}</span> <span class="muted small mono">${esc(p.o.sku)}</span>` : q ? `<span class="none">No offer</span>${canDeep ? ` <button class="ghost tiny deep" data-i="${i}">Deep search</button>` : ''}` : ''}</td>
+      <td>${p ? `<span class="vend">${esc(vname(p.o))}</span> <span class="muted small mono">${esc(p.o.sku)}</span>` : q ? `<span class="none">No offer</span>${canDeep ? ` <button class="ghost tiny deep" data-i="${i}">Deep search</button>` : ''}` : ''}</td>
       <td class="num">${p ? inr(p.cost.unitInr) : ''}</td><td class="num"><b>${p ? inr(p.cost.total) : ''}</b></td><td class="num">${p ? (p.cost.days ?? '?') : ''}</td><td><div class="chips">${stat}</div></td></tr>`;
     if (st.open.has(i)) {
       h += `<tr class="offers"><td colspan="8"><table><thead><tr><th></th><th>Vendor</th><th>SKU / item</th><th class="num">Stock</th><th class="num">MOQ</th><th class="num">Order qty</th><th class="num">Unit</th><th class="num">Goods ₹</th><th class="num">Tax ₹</th><th class="num">Landed ₹</th><th class="num">Days</th><th>Breaks</th></tr></thead><tbody>` +
         rows.sort((a, b) => (a.cost?.total ?? 1e12) - (b.cost?.total ?? 1e12)).map((r) => { const c = r.cost; const sel = p && p.key === r.key;
-          return `<tr class="${sel ? 'sel' : ''}"><td onclick="event.stopPropagation()"><input type="radio" name="p${i}" data-i="${i}" data-k="${esc(r.key)}" ${sel ? 'checked' : ''}></td><td>${esc(st.vendors[r.o.vendor].name)}</td>
+          return `<tr class="${sel ? 'sel' : ''}"><td onclick="event.stopPropagation()"><input type="radio" name="p${i}" data-i="${i}" data-k="${esc(r.key)}" ${sel ? 'checked' : ''}></td><td>${esc(vname(r.o))}</td>
           <td><a href="${esc(r.o.url)}" target="_blank" rel="noopener">${esc(r.o.sku || 'link')}</a><div class="muted small">${esc((r.o.description || '').slice(0, 70))}</div></td>
           <td class="num">${r.o.stock == null ? '?' : r.o.stock.toLocaleString()}</td><td class="num">${r.o.moq}</td><td class="num">${c?.orderQty ?? ''}</td>
           <td class="num">${c ? (r.o.currency === 'USD' ? '$' + c.unit.toFixed(4) : inr(c.unit)) : ''}</td><td class="num">${inr(c?.base)}</td><td class="num">${inr(c?.tax)}</td><td class="num"><b>${inr(c?.total)}</b></td><td class="num">${c?.days ?? '?'}</td>
@@ -126,10 +127,10 @@ function plan() {
 }
 function renderSummary() {
   const by = {};
-  for (const { p } of plan()) if (p) { const v = (by[p.o.vendor] ??= { lines: 0, goods: 0, tax: 0, days: 0 }); v.lines++; v.goods += p.cost.base; v.tax += p.cost.tax; v.days = Math.max(v.days, p.cost.days ?? 0); }
+  for (const { p } of plan()) if (p) { const gk = p.o.distributor ? `octopart|${p.o.distributor}` : p.o.vendor; const v = (by[gk] ??= { lines: 0, goods: 0, tax: 0, days: 0 }); v.lines++; v.goods += p.cost.base; v.tax += p.cost.tax; v.days = Math.max(v.days, p.cost.days ?? 0); }
   let tot = 0, days = 0; const missing = plan().filter((x) => !x.p).length;
-  const rows = Object.entries(by).map(([id, v]) => { const ship = shippingFor(st.vendors[id], v.goods, st.usdInr); const t = v.goods + v.tax + ship; tot += t; days = Math.max(days, v.days);
-    return `<tr><td>${esc(st.vendors[id].name)}</td><td class="num">${v.lines}</td><td class="num">${inr(v.goods)}</td><td class="num">${inr(v.tax)}</td><td class="num">${inr(ship)}</td><td class="num"><b>${inr(t)}</b></td><td class="num">${v.days}</td></tr>`; });
+  const rows = Object.entries(by).map(([gk, v]) => { const [id, dist] = gk.split('|'); const ship = shippingFor(st.vendors[id], v.goods, st.usdInr); const t = v.goods + v.tax + ship; tot += t; days = Math.max(days, v.days);
+    return `<tr><td>${esc(dist ? dist + ' · via Octopart' : st.vendors[id].name)}</td><td class="num">${v.lines}</td><td class="num">${inr(v.goods)}</td><td class="num">${inr(v.tax)}</td><td class="num">${inr(ship)}</td><td class="num"><b>${inr(t)}</b></td><td class="num">${v.days}</td></tr>`; });
   const covered = st.lines.length - missing;
   $('#stats').innerHTML = [['Landed total', inr(tot)], ['Ready in', days ? `${days} days` : '—'], ['Lines covered', `${covered} / ${st.lines.length}`], ['Vendors', Object.keys(by).length], ['Per board', inr(tot / (+$('#builds').value || 1))]]
     .map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
@@ -138,7 +139,7 @@ function renderSummary() {
 }
 
 function exportRows() {
-  return plan().map(({ l, p }) => ({ MPN: l.mpn, Description: l.description, Refdes: l.refdes, 'Qty needed': need(l), Vendor: p ? st.vendors[p.o.vendor].name : '', SKU: p?.o.sku || '',
+  return plan().map(({ l, p }) => ({ MPN: l.mpn, Description: l.description, Refdes: l.refdes, 'Qty needed': need(l), Vendor: p ? vname(p.o) : '', SKU: p?.o.sku || '',
     'Order qty': p?.cost.orderQty ?? '', 'Unit (INR)': p ? +p.cost.unitInr.toFixed(4) : '', 'Goods (INR)': p ? +p.cost.base.toFixed(2) : '', 'Tax (INR)': p ? +p.cost.tax.toFixed(2) : '',
     'Landed (INR)': p ? +p.cost.total.toFixed(2) : '', 'Stock': p?.o.stock ?? '', 'Days': p?.cost.days ?? '', Link: p?.o.url || '' }));
 }
