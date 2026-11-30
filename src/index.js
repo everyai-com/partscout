@@ -1,0 +1,97 @@
+import { ADAPTERS, VENDORS, AGENT_SITES, agentStart, agentPoll, norm } from './vendors.js';
+
+const TTL = 24 * 3600 * 1000;
+const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
+
+async function quoteVendor(env, vendor, mpn, refresh) {
+  const a = ADAPTERS[vendor];
+  const key = norm(mpn);
+  const row = await env.DB.prepare('SELECT json, fetched_at FROM offers_cache WHERE vendor=? AND mpn=?').bind(vendor, key).first();
+  const fresh = row && Date.now() - row.fetched_at < TTL;
+  if (!a.ready(env)) {
+    // No API key: serve what a browser-agent deep search found, else say how to get data.
+    if (fresh) return { ...JSON.parse(row.json), cached: row.fetched_at };
+    return { vendor, status: 'needs_key', offers: [], note: `No API key (${a.keys})${AGENT_SITES[vendor] ? ' — deep search available' : ''}`, deep: !!AGENT_SITES[vendor] };
+  }
+  if (!refresh && fresh) return { ...JSON.parse(row.json), cached: row.fetched_at };
+  let res;
+  try {
+    const offers = await a.run(mpn, env);
+    res = { vendor, status: offers.length ? 'ok' : 'none', offers };
+  } catch (e) {
+    return { vendor, status: 'error', offers: [], note: String(e.message || e).slice(0, 200) };
+  }
+  await env.DB.prepare('INSERT OR REPLACE INTO offers_cache (vendor, mpn, fetched_at, json) VALUES (?,?,?,?)').bind(vendor, key, Date.now(), JSON.stringify(res)).run();
+  return res;
+}
+
+let fxCache = null, fxSource = 'fixed';
+async function fxRate(env) {
+  if (fxCache && Date.now() - fxCache.at < 3600e3) return fxCache.v;
+  try {
+    const j = await fetch('https://open.er-api.com/v6/latest/USD', { cf: { cacheTtl: 3600 } }).then((r) => r.json());
+    if (j?.rates?.INR) { fxCache = { v: +j.rates.INR.toFixed(2), at: Date.now() }; fxSource = 'live (open.er-api.com)'; return fxCache.v; }
+  } catch { /* fall back */ }
+  fxSource = 'fixed'; return +env.USD_INR || 84.5;
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const p = url.pathname;
+    try {
+      if (p === '/api/vendors') {
+        return json({ usdInr: await fxRate(env), fxSource: fxSource, vendors: Object.entries(VENDORS).map(([id, v]) => ({ id, ...v, enabled: ADAPTERS[id].ready(env), keys: ADAPTERS[id].keys || null })) });
+      }
+      if (p === '/api/quote' && req.method === 'POST') {
+        const { mpn, vendors, refresh } = await req.json();
+        if (!mpn) return json({ error: 'mpn required' }, 400);
+        const list = (vendors?.length ? vendors : Object.keys(ADAPTERS)).filter((v) => ADAPTERS[v]);
+        const results = await Promise.all(list.map((v) => quoteVendor(env, v, String(mpn).trim(), refresh)));
+        return json({ mpn, results });
+      }
+      if (p === '/api/deep') {
+        // Browser-agent search for vendors without API keys. POST starts (or reuses) a run, GET polls it.
+        const q = req.method === 'POST' ? await req.json() : Object.fromEntries(url.searchParams);
+        const vendor = q.vendor, mpn = String(q.mpn || '').trim();
+        if (!AGENT_SITES[vendor] || !mpn) return json({ error: 'vendor and mpn required' }, 400);
+        if (!env.TINYFISH_API_KEY) return json({ status: 'error', note: 'TINYFISH_API_KEY not set' });
+        const key = norm(mpn);
+        let run = await env.DB.prepare('SELECT * FROM agent_runs WHERE vendor=? AND mpn=?').bind(vendor, key).first();
+        if (req.method === 'POST' && (!run || (run.status !== 'running' && (q.force || run.status === 'error')) || Date.now() - run.started_at > 15 * 60e3)) {
+          const runId = await agentStart(env, vendor, mpn);
+          await env.DB.prepare('INSERT OR REPLACE INTO agent_runs VALUES (?,?,?,?,?,?)').bind(vendor, key, runId, Date.now(), 'running', null).run();
+          run = { run_id: runId, status: 'running', started_at: Date.now() };
+        }
+        if (!run) return json({ status: 'idle' });
+        if (run.status !== 'running') return json({ status: run.status, note: run.note });
+        const r = await agentPoll(env, vendor, mpn, run.run_id);
+        if (r.status === 'running') return json({ ...r, elapsed: Math.round((Date.now() - run.started_at) / 1000) });
+        const res = r.status === 'done' ? { vendor, status: r.offers.length ? 'ok' : 'none', offers: r.offers, via: 'agent' } : null;
+        if (res) await env.DB.prepare('INSERT OR REPLACE INTO offers_cache (vendor, mpn, fetched_at, json) VALUES (?,?,?,?)').bind(vendor, key, Date.now(), JSON.stringify(res)).run();
+        await env.DB.prepare('UPDATE agent_runs SET status=?, note=? WHERE vendor=? AND mpn=?').bind(res ? 'done' : 'error', r.note || null, vendor, key).run();
+        return json(res ? { status: 'done', result: res } : r);
+      }
+      if (p === '/api/boms' && req.method === 'POST') {
+        const b = await req.json();
+        const id = b.id || crypto.randomUUID().slice(0, 8);
+        await env.DB.prepare('INSERT OR REPLACE INTO boms (id, name, created_at, lines_json, picks_json) VALUES (?,?,?,?,?)')
+          .bind(id, b.name || 'BOM', Date.now(), JSON.stringify(b.lines || []), JSON.stringify(b.picks || {})).run();
+        return json({ id });
+      }
+      if (p === '/api/boms' && req.method === 'GET') {
+        const { results } = await env.DB.prepare('SELECT id, name, created_at FROM boms ORDER BY created_at DESC LIMIT 50').all();
+        return json(results);
+      }
+      const m = p.match(/^\/api\/boms\/([\w-]+)$/);
+      if (m) {
+        const r = await env.DB.prepare('SELECT * FROM boms WHERE id=?').bind(m[1]).first();
+        return r ? json({ id: r.id, name: r.name, lines: JSON.parse(r.lines_json), picks: JSON.parse(r.picks_json || '{}') }) : json({ error: 'not found' }, 404);
+      }
+      if (p.startsWith('/api/')) return json({ error: 'not found' }, 404);
+      return env.ASSETS.fetch(req);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 500);
+    }
+  },
+};
