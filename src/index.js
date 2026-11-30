@@ -38,8 +38,18 @@ async function fxRate(env) {
   fxSource = 'fixed'; return +env.USD_INR || 84.5;
 }
 
+// Keys may come from Worker secrets or from the account Secrets Store bindings.
+async function withStoreKeys(env) {
+  const env2 = { ...env };
+  for (const [name, binding] of [['MOUSER_API_KEY', 'MOUSER_KEY_STORE'], ['ELEMENT14_API_KEY', 'ELEMENT14_KEY_STORE']]) {
+    if (!env2[name] && env[binding]) { try { env2[name] = await env[binding].get(); } catch { /* binding unavailable */ } }
+  }
+  return env2;
+}
+
 export default {
-  async fetch(req, env) {
+  async fetch(req, rawEnv) {
+    const env = await withStoreKeys(rawEnv);
     const url = new URL(req.url);
     const p = url.pathname;
     try {
