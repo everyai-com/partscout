@@ -104,7 +104,8 @@ function reasonFor(i, row, rows, pick, cands, dl) {
   if (st.mode === 'deadline') { const fit = enough.filter((r) => days(r) <= dl); if (fit.length === 1) return { reason: `Only stock before ${fmtDate(new Date(st.needBy))}`, kind: '' }; }
   const sorted = [...enough].sort((a, b) => a.cost.total - b.cost.total);
   if (sorted[0] === row) {
-    const next = sorted.find((r) => groupOf(r.o) !== g && r.cost.orderQty <= Math.max(need(st.lines[i]) * 2, row.cost.orderQty));
+    // Only claim savings against alternatives that can actually fill the line (stock, MOQ) and are within 3× of the pick.
+    const next = sorted.find((r) => groupOf(r.o) !== g && r.cost.inStock !== false && (r.o.moq || 1) <= Math.max(need(st.lines[i]), row.cost.orderQty) && r.cost.total <= 3 * row.cost.total);
     if (next && next.cost.total - row.cost.total > 1000) return { reason: `Saves ${kinr(next.cost.total - row.cost.total)} vs ${vname(next.o)}`, kind: '' };
     return { reason: sharedWith ? `Cheapest, ships with ${name} order` : 'Cheapest in stock', kind: '' };
   }
@@ -139,7 +140,7 @@ function render() {
   $('#view').innerHTML = (st.err && st.view !== 'upload' ? alertBox('bad', 'Something went wrong.', st.err) : '') + v.body;
   $('#hright').innerHTML = v.right || '';
   $('#mcta').innerHTML = v.cta || '';
-  $('#ctx').textContent = st.lines.length ? `${st.name || 'BOM'} · ${(+st.boards).toLocaleString()} boards · need by ${fmtDate(new Date(st.needBy))}` : `${(+st.boards).toLocaleString()} boards · need by ${fmtDate(new Date(st.needBy))}`;
+  $('#ctx').innerHTML = `${st.lines.length ? `<span class="desk-inline">${esc(st.name || 'BOM')} · </span>` : ''}${(+st.boards).toLocaleString()} boards · <span class="desk-inline">need by </span>${fmtDate(new Date(st.needBy))}`;
   v.bind?.();
   bindCommon();
 }
@@ -150,9 +151,9 @@ const VIEWS = {
     const err = st.err ? alertBox('bad', st.err.split('|')[0], st.err.split('|')[1] || '') : '';
     return {
       body: `<div class="hero"><h1>Drop a BOM.<br><mark>Get the order.</mark></h1>
-        <p>PartScout picks the vendor for every line by landed cost and arrival date, across LCSC, Evelta, Robu.in, Arrow, Avnet, Newark and more, with DigiKey, Mouser and element14 by deep search.</p>${err}
+        <p>PartScout picks the vendor for every line by landed cost and arrival date, across DigiKey, Mouser, LCSC, element14, Robu.in, Evelta and Octopart’s distributors.</p>${err}
         <div class="card drop" id="drop"><div class="t">Drop .xlsx, .xls or .csv</div><div class="muted" style="margin:6px 0 20px">Any column order. We figure it out.</div>${btn('Choose file', 'ink', 'data-a="choose"')} ${btn('Try a sample BOM', '', 'data-a="sample"')}</div>
-        <div class="pills"><label class="pill">Boards <input type="number" min="1" id="boards" value="${st.boards}"></label><label class="pill">Need by <input type="date" id="needby" value="${st.needBy}"></label><span class="pill">Deliver to <b>India</b></span>
+        <div class="pills"><label class="pill">Boards <input type="number" min="1" id="boards" value="${st.boards}" style="width:${String(st.boards).length + 1.5}ch"></label><label class="pill datepill">Need by <b>${fmtDate(new Date(st.needBy))}</b><input type="date" id="needby" value="${st.needBy}"></label><span class="pill">Deliver to <b>India</b></span>
         <label class="pill">Goal <select id="goal">${MODES.map(([k, t]) => `<option value="${k}" ${st.mode === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div></div>`,
       cta: btn('Try a sample BOM', 'ink', 'data-a="sample"'),
       bind() {
@@ -162,7 +163,7 @@ const VIEWS = {
         ['dragleave', 'drop'].forEach((t) => d.addEventListener(t, () => d.classList.remove('over')));
         d.addEventListener('drop', (e) => { e.preventDefault(); e.dataTransfer.files[0] && readFile(e.dataTransfer.files[0]); });
         $('#boards').oninput = (e) => { st.boards = Math.max(1, +e.target.value || 1); $('#ctx').textContent = ''; };
-        $('#needby').onchange = (e) => { st.needBy = e.target.value || st.needBy; };
+        $('#needby').onchange = (e) => { st.needBy = e.target.value || st.needBy; render(); };
         $('#goal').onchange = (e) => { st.mode = e.target.value; };
       },
     };
@@ -187,9 +188,9 @@ const VIEWS = {
     const prev = st.lines.slice(0, 50).map((l) => `<tr><td class="mono">${esc(l.refdes)}</td><td class="mono">${esc(l.mpn)}</td><td>${esc(l.manufacturer)}</td><td class="muted">${esc(String(l.description).slice(0, 40))}</td><td class="mono" style="text-align:right">${l.qty}</td></tr>`).join('');
     const go_ = btn('Pick vendors →', 'ink', `data-a="fetch" ${missing || !st.lines.length ? 'disabled' : ''}`);
     return {
-      body: `<h1>Here’s how we read your file.</h1><div class="sub">${esc(st.sheet || 'Sheet 1')} · header row <input type="number" id="hdr" min="1" value="${st.det.headerRow + 1}" style="width:3.5em;font:inherit;border:1px solid var(--c-line);border-radius:6px;padding:0 4px"> · ${st.lines.length} lines</div>${top}
+      body: `<h1><span class="desk-inline">Here’s how we read your file.</span><span class="mobile-inline">How we read it</span></h1><div class="sub">${esc(st.sheet || 'Sheet 1')} · header row <input type="number" id="hdr" min="1" value="${st.det.headerRow + 1}" style="width:3.5em;font:inherit;border:1px solid var(--c-line);border-radius:6px;padding:0 4px"> · ${st.lines.length} lines</div>${top}
         <div class="cols">${mcard}${cards}</div>
-        <div class="card tablecard"><table><thead><tr><th>Reference</th><th>MPN</th><th>Manufacturer</th><th>Description</th><th style="text-align:right">Qty</th></tr></thead><tbody>${prev || '<tr><td colspan="5" class="muted">No rows with a part number yet.</td></tr>'}</tbody></table></div>`,
+        <div class="card tablecard desk-only"><table><thead><tr><th>Reference</th><th>MPN</th><th>Manufacturer</th><th>Description</th><th style="text-align:right">Qty</th></tr></thead><tbody>${prev || '<tr><td colspan="5" class="muted">No rows with a part number yet.</td></tr>'}</tbody></table></div>`,
       right: go_, cta: go_,
       bind() {
         document.querySelectorAll('[data-col]').forEach((s) => s.onchange = () => {
@@ -209,15 +210,16 @@ const VIEWS = {
       const vc = vlist.map((v) => { const p = st.progress[v.id] || { done: 0, offers: 0 }; const pct = (100 * p.done) / st.lines.length;
         const s = !v.enabled ? tag('deep search', 'plain') : p.err && p.done === st.lines.length ? tag('errors', 'warn') : p.done === st.lines.length ? tag(`${p.offers} offers`, 'good') : tag(`${p.done} / ${st.lines.length}`, 'plain');
         return `<div class="card"><div class="h"><b>${esc(v.name)}</b>${s}</div><div class="bar thin ${p.err ? 'warn' : ''}"><div style="width:${v.enabled ? pct : 0}%"></div></div></div>`; }).join('');
-      head = `<h1>Asking ${vlist.filter((v) => v.enabled).length} vendors about ${st.lines.length} parts…</h1><div class="sub">Picks appear line by line as offers arrive.</div><div class="vgrid">${vc}</div>`;
+      head = `<h1>Asking ${vlist.filter((v) => v.enabled).length} vendors about ${st.lines.length} parts…</h1><div class="sub">~${Math.max(10, Math.round(st.lines.length * 4 / 3))} s. Picks appear line by line as offers arrive.</div><div class="vgrid">${vc}</div>`;
     } else {
       const arriveD = t.lastDays ? arrive(t.lastDays) : null; const spare = arriveD ? Math.round((new Date(st.needBy) - arriveD) / DAY) : null;
       const names = Object.keys(t.by).map(groupName);
-      head = `<h1>${t.covered === st.lines.length ? 'We picked a vendor for every line.' : `We picked a vendor for ${t.covered} of ${st.lines.length} lines.`}</h1><div class="sub">Change the goal and every pick re-solves. Click any line to override.</div>
+      head = `<div class="card total mobile-only"><div class="k">You pay, landed</div><div class="v">${inr(t.total, 0)}</div><div class="s">${arriveD ? 'all by ' + fmtDate(arriveD) + ' · ' : ''}${names.length} order${names.length === 1 ? '' : 's'}${t.needsYou ? ` · ${t.needsYou} need you` : ''}</div></div>
+      <div class="desk-only"><h1>${t.covered === st.lines.length ? 'We picked a vendor for every line.' : `We picked a vendor for ${t.covered} of ${st.lines.length} lines.`}</h1><div class="sub">Change the goal and every pick re-solves. Click any line to override.</div>
       <div class="strip"><div class="card total"><div class="k">You pay, landed</div><div class="v">${inr(t.total, 0)}</div><div class="s">${inr(t.total / st.boards)} per board · GST + customs + shipping in</div></div>
       <div class="card"><div class="k">Everything arrives</div><div class="v">${arriveD ? fmtDate(arriveD) : '—'}</div><div>${spare == null ? '' : spare >= 0 ? tag(`${spare} days spare`, 'good') : tag(`${-spare} days late`, 'warn')}${t.unknown ? ' ' + tag('some dates unknown', 'plain') : ''}</div></div>
       <div class="card"><div class="k">Orders to place</div><div class="v">${names.length}</div><div class="muted">${esc(names.join(' · '))}</div></div>
-      <div class="card"><div class="k">Needs you</div><div class="v">${t.needsYou}</div><div class="muted">${t.needsYou ? 'lines to check' : 'all lines decided'}</div></div></div>`;
+      <div class="card"><div class="k">Needs you</div><div class="v">${t.needsYou}</div><div class="muted">${t.needsYou ? 'lines to check' : 'all lines decided'}</div></div></div></div>`;
     }
     // vendor-down banner
     const down = vlist.filter((v) => v.enabled && st.lines.some((l) => st.quotes[l.mpn]?.results?.some((r) => r.vendor === v.id && r.status === 'error')));
@@ -243,7 +245,7 @@ const VIEWS = {
       rows = `<div class="card empty"><div class="t">Nothing matches these filters.</div><div class="muted" style="margin:6px 0 18px">Every offer is out of stock, over your max price, or from a vendor you turned off.</div>${btn('Clear filters', 'pick', 'data-a="clearf"')}</div>`;
     } else rows = st.lines.map((l, i) => pickRow(i)).join('');
     const cta = btn('Order sheet →', 'ink', `data-a="summary" ${st.fetching ? 'disabled' : ''}`);
-    return { body: head + banner + toolbar + `<div class="rows">${rows}</div><div class="fine">Landed = goods + BCD 10% + SWS + IGST 18% for imports, GST 18% for Indian stores, plus per-vendor shipping. USD→INR ${st.usdInr} (${esc(st.fxSource)}). Dates assume order today. Offers cached 24h.</div>`,
+    return { body: head + banner + (st.fetching ? '' : toolbar) + `<div class="rows">${rows}</div><div class="fine">Landed = goods + BCD 10% + SWS + IGST 18% for imports, GST 18% for Indian stores, plus per-vendor shipping. USD→INR ${st.usdInr} (${esc(st.fxSource)}). Dates assume order today. Offers cached 24h.</div>`,
       right: st.fetching ? btn('Cancel', '', 'data-a="cancel"') : cta, cta: st.fetching ? '' : cta, bind: bindCompare };
   },
   detail() {
@@ -265,16 +267,18 @@ const VIEWS = {
       if (s.row) right += '<div style="height:12px"></div>';
     }
     if (s.row) {
-      const rows = [...s.cands].sort((a, b) => a.cost.total - b.cost.total); const mx = Math.max(...rows.map((r) => r.cost.unitInr * (1 + r.cost.tax / r.cost.base || 0)));
+      const all = [...s.cands].sort((a, b) => oosPenalty(a) + a.cost.total - oosPenalty(b) - b.cost.total); const seenG = new Set();
+      const best = all.filter((r) => r.key === s.row.key || (!seenG.has(groupOf(r.o)) && seenG.add(groupOf(r.o))));
+      const rows = (st.showAll ? all : best.filter((r, k, arr) => arr.findIndex((x) => groupOf(x.o) === groupOf(r.o)) === k || r.key === s.row.key)).sort((a, b) => a.cost.total - b.cost.total); const mx = Math.max(...rows.map((r) => r.cost.unitInr * (1 + r.cost.tax / r.cost.base || 0)));
       const per = (r) => r.cost.total / r.cost.orderQty;
       const mxp = Math.max(...rows.map(per));
       const bars = rows.map((r) => { const on = r.key === s.row.key; const d = arrive(r.cost.days);
         return `<div class="brow" data-use="${esc(r.key)}" style="cursor:pointer"><div style="display:flex;gap:8px;align-items:center">${badge(r.o)}<div><b>${esc(vname(r.o))}</b><div class="muted" style="font-size:12px">${esc(vsub(r.o) || r.o.sku || '')}</div></div></div><div class="b ${on ? 'pk' : ''} ${r.cost.inStock === false ? 'hatch' : ''}" style="width:${Math.max(4, (100 * per(r)) / mxp).toFixed(0)}%"></div>
-          <span class="num" style="text-align:right">${inr(per(r))}</span><span style="color:${r.cost.inStock === false ? 'var(--c-warn)' : 'var(--c-good)'}">${d ? fmtDate(d) : '—'}</span><span class="muted hide-m" style="text-align:right">${r.o.stock == null ? '?' : r.o.stock.toLocaleString()}</span>
+          <span class="num" style="text-align:right">${inr(per(r))}</span><span style="color:${r.cost.inStock === false ? 'var(--c-warn)' : 'var(--c-good)'}">${d ? fmtDate(d) : '—'}</span><span class="muted hide-m" style="text-align:right">${r.o.stock == null ? '—' : r.o.stock.toLocaleString()}</span>
           <span class="hide-m" style="text-align:right">${on ? tag('picked') : `<a href="${esc(r.o.url)}" target="_blank" rel="noopener" class="muted" onclick="event.stopPropagation()">open ↗</a>`}</span></div>`; }).join('');
       const b = s.row.o; const sorted = [...b.priceBreaks].sort((x, y) => x.qty - y.qty); const applies = [...sorted].reverse().find((x) => s.row.cost.orderQty >= x.qty) || sorted[0];
       const fx = b.currency === 'USD' ? st.usdInr : 1;
-      right += `<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><b>Landed price per unit, all offers</b><span class="muted">hatched = not enough stock · click to pick</span></div><div style="margin-top:10px">${bars}</div></div><div style="height:12px"></div>
+      right += `<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><b>Landed price per unit, all offers</b><span class="muted">hatched = not enough stock · click to pick</span></div><div style="margin-top:10px">${bars}</div>${all.length > rows.length || st.showAll ? `<div style="margin-top:10px">${btn(st.showAll ? 'Best offer per vendor' : `Show all ${all.length} offers`, 'sm', 'data-a="showall"')}</div>` : ''}</div><div style="height:12px"></div>
         <div class="card"><b>${esc(vname(b))} price breaks</b> <span class="muted">you order ${s.row.cost.orderQty.toLocaleString()}${s.row.cost.orderQty !== need(l) ? ` (MOQ/multiple)` : ''}, so the ${applies.qty.toLocaleString()}+ break applies</span>
         <div class="breaks">${sorted.map((x) => `<div class="${x === applies ? 'on' : ''}"><div class="q">${x.qty.toLocaleString()}+</div><div class="num">${inr(x.price * fx)}</div></div>`).join('')}</div>
         <div class="muted" style="margin-top:12px;font-size:13px">Goods ${inr(s.row.cost.base)} · tax/duty ${inr(s.row.cost.tax)} · line ${inr(s.row.cost.total)} · <a href="${esc(b.url)}" target="_blank" rel="noopener">open on ${esc(vname(b))} ↗</a></div></div>`;
@@ -284,7 +288,7 @@ const VIEWS = {
   },
   summary() {
     const t = totals(); const groups = Object.entries(t.by); const arriveD = t.lastDays ? arrive(t.lastDays) : null;
-    const carts = groups.map(([g, v]) => `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:18px">${esc(groupName(g))}</b>${tag(st.vendors[v.vendor].origin === 'india' ? 'India' : g.startsWith('octopart') ? 'Import · via Octopart' : 'Import', 'plain')}</div>
+    const carts = groups.map(([g, v]) => `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:18px">${esc(groupName(g))}</b>${tag(cartDays(v), 'plain')}</div>
       <div class="amt">${inr(v.total, 0)}</div>${v.lines.map(({ i, s }) => `<div class="li"><span>${esc(st.lines[i].mpn.slice(0, 22))}</span><span class="muted">×${s.row.cost.orderQty.toLocaleString()}</span></div>`).join('')}
       <div class="muted" style="font-size:12px;margin-top:8px">goods ${inr(v.goods, 0)} · tax ${inr(v.tax, 0)} · ship ${v.ship ? inr(v.ship, 0) : 'free'}</div><div style="margin-top:12px">${btn('Cart CSV ↓', 'sm', `data-cart="${esc(g)}"`)}</div></div>`).join('');
     const missing = st.solved.filter((s) => !s.row).length;
@@ -301,6 +305,11 @@ const VIEWS = {
   },
 };
 
+function cartDays(v) {
+  const ds = v.lines.map(({ s }) => s.row.cost.days).filter((d) => d != null);
+  if (!ds.length) return 'date unknown';
+  const lo = Math.min(...ds), hi = Math.max(...ds); return lo === hi ? `${hi} days` : `${lo}–${hi} days`;
+}
 function pickRow(i) {
   const l = st.lines[i]; const s = st.solved[i] || { pending: true };
   const id = `<span class="idx">${String(i + 1).padStart(2, '0')}</span><div><div class="mpn">${esc(l.mpn)}</div><div class="desc">${esc([l.refdes, String(l.description || '').slice(0, 34)].filter(Boolean).join(' · '))} · ×${need(l).toLocaleString()}</div></div>`;
@@ -315,7 +324,7 @@ function pickRow(i) {
   const alts = alternatives(s).map((a) => { const dd = a.cost.total - r.cost.total; const ad = arrive(a.cost.days);
     return `<div class="a"><span>${badge(a.o)}${esc(vname(a.o))}</span><span class="d">${dd >= 0 ? '+' : '−'}${inr(Math.abs(dd), 0)} · ${ad ? fmtDate(ad) : '—'}</span></div>`; }).join('');
   return `<div class="card prow ${s.kind === 'warn' ? 'warnb' : ''}" data-i="${i}">${id}
-    <div class="pk">${tag(s.reason, s.kind)}<div style="display:flex;align-items:baseline;gap:10px;margin-top:6px;flex-wrap:wrap"><span class="vend">${badge(r.o)}${esc(vname(r.o))}</span><span class="num" style="font-size:15px">${inr(r.cost.total / r.cost.orderQty)}/u</span>${vsub(r.o) ? `<span class="muted" style="font-size:12px">${vsub(r.o)}</span>` : ''}</div>
+    <div class="pk">${tag(s.reason, s.kind)}<div style="display:flex;align-items:baseline;gap:10px;margin-top:6px;flex-wrap:wrap"><span class="vend">${badge(r.o)}${esc(vname(r.o))}</span><span class="num desk-inline" style="font-size:15px">${inr(r.cost.total / r.cost.orderQty)}/u</span><span class="muted mobile-inline">arrives ${d ? fmtDate(d) : '—'}</span>${vsub(r.o) ? `<span class="muted" style="font-size:12px">${vsub(r.o)}</span>` : ''}</div>
     <div class="meta">${r.o.stock == null ? 'stock not shown' : r.o.stock.toLocaleString() + ' in stock'} · arrives ${d ? fmtDate(d) : 'date unknown'} · MOQ ${Math.max(r.o.moq || 1, 1).toLocaleString()}</div></div>
     <div class="alts">${alts ? `<div class="or">OR</div>${alts}` : '<div class="or">only offer</div>'}</div>
     <div class="lt"><div class="n">${inr(r.cost.total, 0)}</div><div class="l">line total</div></div></div>`;
@@ -347,6 +356,7 @@ const ACTIONS = {
   compare: () => go('compare'),
   prev: () => { st.detail--; render(); }, next: () => { st.detail++; render(); },
   deep: () => deepSearch(st.lines[st.detail].mpn),
+  showall: () => { st.showAll = !st.showAll; render(); },
   fstock: () => { st.filters.stock = !st.filters.stock; render(); },
   fmenu: () => { st.menu = !st.menu; render(); },
   clearf: () => { st.filters = { stock: false, maxUnit: null, off: new Set() }; render(); },
