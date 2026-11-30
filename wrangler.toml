@@ -27,3 +27,13 @@ secret_name = "partscout_mouser_api_key"
 binding = "ELEMENT14_KEY_STORE"
 store_id = "5bea998e3a9045869566048f86f3e9f1"
 secret_name = "partscout_element14_api_key"
+
+[[secrets_store_secrets]]
+binding = "DIGIKEY_ID_STORE"
+store_id = "5bea998e3a9045869566048f86f3e9f1"
+secret_name = "partscout_digikey_client_id"
+
+[[secrets_store_secrets]]
+binding = "DIGIKEY_SECRET_STORE"
+store_id = "5bea998e3a9045869566048f86f3e9f1"
+secret_name = "partscout_digikey_client_secret"

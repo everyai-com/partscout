@@ -3,8 +3,8 @@
 
 export const VENDORS = {
   lcsc:      { name: 'LCSC',          origin: 'import', currency: 'USD', shipDays: [6, 10], ship: { cost: 20, freeOver: null } },
-  digikey:   { name: 'DigiKey',       origin: 'import', currency: 'USD', shipDays: [3, 5],  ship: { cost: 20, freeOver: 100 } },
-  mouser:    { name: 'Mouser',        origin: 'import', currency: 'USD', shipDays: [4, 6],  ship: { cost: 20, freeOver: 100 } },
+  digikey:   { name: 'DigiKey',       origin: 'india',  currency: 'INR', shipDays: [3, 5],  ship: { cost: 1700, freeOver: 4000 } }, // INR DDP; shipping is an estimate
+  mouser:    { name: 'Mouser',        origin: 'india',  currency: 'INR', shipDays: [4, 6],  ship: { cost: 1700, freeOver: 4000 } }, // INR DDP; shipping is an estimate
   element14: { name: 'element14 IN',  origin: 'india',  currency: 'INR', shipDays: [4, 7],  ship: { cost: 150, freeOver: 1000 } },
   evelta:    { name: 'Evelta',        origin: 'india',  currency: 'INR', shipDays: [2, 5],  ship: { cost: 99, freeOver: 1500 } },
   octopart:  { name: 'Octopart',      origin: 'import', currency: 'USD', shipDays: [5, 8],  ship: { cost: 25, freeOver: 150 } },
@@ -119,34 +119,56 @@ const robu = async (mpn, env) => parseRobu(await tinyFetch(env, `https://robu.in
 // ---------- Official APIs (enabled when keys are set) ----------
 function needKey(...names) { return (env) => names.every((n) => env[n]); }
 
-async function digikey(mpn, env) {
-  const tok = await fetch('https://api.digikey.com/v1/oauth2/token', {
+let dkToken = null;
+async function digikeyToken(env) {
+  if (dkToken && dkToken.exp > Date.now() + 30e3) return dkToken.v;
+  const j = await fetch('https://api.digikey.com/v1/oauth2/token', {
     method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: env.DIGIKEY_CLIENT_ID, client_secret: env.DIGIKEY_CLIENT_SECRET, grant_type: 'client_credentials' }),
   }).then((r) => r.json());
+  if (!j.access_token) throw new Error(`digikey auth: ${j.error_description || j.error || 'no token'}`);
+  dkToken = { v: j.access_token, exp: Date.now() + (j.expires_in || 600) * 1000 };
+  return dkToken.v;
+}
+
+// DigiKey India (Product Information v4): INR prices, delivered duty paid, so only GST is added.
+async function digikey(mpn, env) {
   const r = await fetch('https://api.digikey.com/products/v4/search/keyword', {
     method: 'POST',
-    headers: { authorization: `Bearer ${tok.access_token}`, 'X-DIGIKEY-Client-Id': env.DIGIKEY_CLIENT_ID, 'X-DIGIKEY-Locale-Site': 'IN', 'X-DIGIKEY-Locale-Currency': 'USD', 'content-type': 'application/json' },
-    body: JSON.stringify({ Keywords: mpn, Limit: 5 }),
+    headers: { authorization: `Bearer ${await digikeyToken(env)}`, 'X-DIGIKEY-Client-Id': env.DIGIKEY_CLIENT_ID, 'X-DIGIKEY-Locale-Site': 'IN',
+      'X-DIGIKEY-Locale-Currency': 'INR', 'X-DIGIKEY-Locale-Language': 'en', 'content-type': 'application/json' },
+    body: JSON.stringify({ Keywords: mpn, Limit: 10 }),
   });
-  if (!r.ok) throw new Error(`digikey ${r.status}`);
+  if (r.status === 401) dkToken = null;
+  if (!r.ok) throw new Error(`digikey ${r.status}: ${(await r.text()).slice(0, 120)}`);
   const j = await r.json();
-  const prods = [...(j.ExactMatches || []), ...(j.Products || [])].filter((p) => norm(p.ManufacturerProductNumber) === norm(mpn));
-  return prods.slice(0, 2).flatMap((p) => (p.ProductVariations || []).slice(0, 2).map((v) => ({
-    vendor: 'digikey', mpn: p.ManufacturerProductNumber, manufacturer: p.Manufacturer?.Name || '', description: p.Description?.ProductDescription || '',
-    sku: v.DigiKeyProductNumber, url: p.ProductUrl, stock: v.QuantityAvailableforPackageType ?? p.QuantityAvailable, moq: v.MinimumOrderQuantity || 1, mult: 1,
-    leadDays: p.ManufacturerLeadWeeks ? num(p.ManufacturerLeadWeeks) * 7 : null, currency: 'USD', origin: 'import', gstIncluded: false,
-    priceBreaks: (v.StandardPricing || []).map((b) => ({ qty: b.BreakQuantity, price: b.UnitPrice })), note: v.PackageType?.Name,
-  })));
+  const cur = j.SearchLocaleUsed?.Currency || 'INR';
+  const seen = new Set();
+  const prods = [...(j.ExactMatches || []), ...(j.Products || [])].filter((p) => norm(p.ManufacturerProductNumber) === norm(mpn) && !seen.has(p.ProductUrl) && seen.add(p.ProductUrl));
+  return prods.slice(0, 2).flatMap((p) => (p.ProductVariations || [])
+    .filter((v) => v.StandardPricing?.length && !/marketplace/i.test(v.Supplier?.Name || ''))
+    .slice(0, 3).map((v) => ({
+      vendor: 'digikey', mpn: p.ManufacturerProductNumber, manufacturer: p.Manufacturer?.Name || '', description: p.Description?.ProductDescription || '',
+      sku: v.DigiKeyProductNumber, url: p.ProductUrl, stock: v.QuantityAvailableforPackageType ?? p.QuantityAvailable ?? 0, moq: v.MinimumOrderQuantity || 1, mult: 1,
+      leadDays: num(p.ManufacturerLeadWeeks) ? num(p.ManufacturerLeadWeeks) * 7 : null, currency: cur === 'USD' ? 'USD' : 'INR', origin: cur === 'USD' ? 'import' : 'india',
+      gstIncluded: false, note: v.PackageType?.Name,
+      priceBreaks: v.StandardPricing.map((b) => ({ qty: b.BreakQuantity, price: b.UnitPrice })),
+    })));
 }
 
 async function mouser(mpn, env) {
   return (await mouserRaw(mpn, env)).filter((o) => o.priceBreaks.length);
 }
+// Days until stock: next incoming shipment date when out of stock, else the factory lead time.
+function mouserLead(p) {
+  const next = (p.AvailabilityOnOrder || []).map((o) => Date.parse(o.Date)).filter((d) => d > Date.now()).sort((a, b) => a - b)[0];
+  if (next) return Math.ceil((next - Date.now()) / 864e5);
+  return num(p.LeadTime) || null;
+}
 async function mouserRaw(mpn, env) {
   const r = await fetch(`https://api.mouser.com/api/v1/search/partnumber?apiKey=${env.MOUSER_API_KEY}&countryCode=IN`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ SearchByPartRequest: { mouserPartNumber: mpn, partSearchOptions: 'Exact' } }),
+    body: JSON.stringify({ SearchByPartRequest: { mouserPartNumber: mpn, partSearchOptions: 'Exact', mouserPaysCustomsAndDuties: true } }),
   });
   if (!r.ok) throw new Error(`mouser ${r.status}`);
   const j = await r.json();
@@ -156,9 +178,10 @@ async function mouserRaw(mpn, env) {
     vendor: 'mouser', mpn: p.ManufacturerPartNumber, manufacturer: p.Manufacturer, description: p.Description, sku: p.MouserPartNumber,
     url: p.ProductDetailUrl, stock: num(p.AvailabilityInStock) ?? num(String(p.Availability || '').match(/^[\d,]+/)?.[0]) ?? 0, moq: num(p.Min) || 1, mult: num(p.Mult) || 1,
     // Mouser India quotes INR delivered duty paid: only GST is added on top.
-    leadDays: num(p.LeadTime) || null, currency: /INR/i.test(p.PriceBreaks?.[0]?.Currency) ? 'INR' : 'USD',
+    leadDays: mouserLead(p), currency: /INR/i.test(p.PriceBreaks?.[0]?.Currency) ? 'INR' : 'USD',
     origin: /INR/i.test(p.PriceBreaks?.[0]?.Currency) ? 'india' : 'import', gstIncluded: false, note: 'Mouser India, DDP',
-    priceBreaks: (p.PriceBreaks || []).map((b) => ({ qty: b.Quantity, price: num(b.Price) })).filter((b) => b.price),
+    priceBreaks: (p.PriceBreaks || []).map((b) => ({ qty: b.Quantity, price: typeof b.RawPrice === 'number' ? b.RawPrice : num(b.RawPrice ?? b.Price) })).filter((b) => b.price),
+    description: [p.Description, p.IsDiscontinued === 'true' || p.IsDiscontinued === true ? 'DISCONTINUED' : '', p.LifecycleStatus].filter(Boolean).join(' · '),
   }));
 }
 
