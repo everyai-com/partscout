@@ -100,6 +100,7 @@ function computeAuto() {
   for (let pass = 0; pass < 3; pass++) {
     cands.forEach((rows, i) => {
       if (!rows.length) return;
+      const used = new Set();
       Object.entries(auto).forEach(([k, r]) => { if (+k === i) return; const m = (st.picks[k] && cands[k].find((x) => x.key === st.picks[k])) || r; if (m) used.add(groupOf(m.o)); });
       const ok = st.mode === 'deadline' && rows.some((r) => (r.cost.days ?? 999) <= dl) ? rows.filter((r) => (r.cost.days ?? 999) <= dl) : rows;
       const score = (r) => r.cost.total + (used.has(groupOf(r.o)) ? 0 : shippingFor(st.vendors[r.o.vendor], r.cost.base, st.usdInr)) + (r.cost.inStock === false ? 1e9 : 0);
