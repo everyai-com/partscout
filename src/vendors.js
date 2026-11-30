@@ -172,7 +172,7 @@ async function element14(mpn, env) {
 
 // ---------- Octopart search page (plain TinyFish fetch): per-distributor stock + USD price breaks ----------
 // Franchised distributors only; brokers/marketplaces on Octopart are skipped.
-const AUTHORISED = /^(Digi-?Key|Mouser|Arrow|Avnet|Newark|Farnell|element14|Future Electronics|Verical|TTI|RS|Allied|TME|Rutronik|Schukat|LCSC|Chip One Stop|Sager|Master Electronics|Heilind|Bisco|Onlinecomponents|Rochester)/i;
+const AUTHORISED = /^(Digi-?Key|Mouser|Arrow|Avnet|Newark|Farnell|element14|Future Electronics|Verical|TTI|RS|Allied|TME|Rutronik|Schukat|Chip One Stop|Sager|Master Electronics|Heilind|Bisco|Onlinecomponents|Rochester)/i;
 const CUR = /^(USD|EUR|GBP|INR|CNY|JPY|CAD|AUD)$/;
 const isNum = (l) => /^[\d,]+(\.\d+)?$/.test(l);
 export function parseOctopart(text, mpn) {
