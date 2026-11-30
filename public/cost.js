@@ -72,7 +72,8 @@ export function unitPriceAt(breaks, qty) {
 
 // Returns null if the offer can't be priced.
 export function landed(offer, needQty, vendorInfo, usdInr, tax = TAX) {
-  const moq = offer.moq || 1, mult = offer.mult || 1;
+  const first = Math.min(...(offer.priceBreaks || []).filter((b) => b.price > 0).map((b) => b.qty || 1));
+  const moq = Math.max(offer.moq || 1, Number.isFinite(first) ? first : 1), mult = offer.mult || 1;
   let orderQty = Math.max(needQty, moq);
   orderQty = Math.ceil(orderQty / mult) * mult;
   const unit = unitPriceAt(offer.priceBreaks || [], orderQty);

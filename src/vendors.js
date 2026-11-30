@@ -7,6 +7,7 @@ export const VENDORS = {
   mouser:    { name: 'Mouser',        origin: 'import', currency: 'USD', shipDays: [4, 6],  ship: { cost: 20, freeOver: 100 } },
   element14: { name: 'element14 IN',  origin: 'india',  currency: 'INR', shipDays: [2, 5],  ship: { cost: 150, freeOver: 1000 } },
   evelta:    { name: 'Evelta',        origin: 'india',  currency: 'INR', shipDays: [2, 5],  ship: { cost: 99, freeOver: 1500 } },
+  octopart:  { name: 'Octopart',      origin: 'import', currency: 'USD', shipDays: [5, 8],  ship: { cost: 25, freeOver: 150 } },
   robu:      { name: 'Robu',          origin: 'india',  currency: 'INR', shipDays: [3, 6],  ship: { cost: 99, freeOver: 999 } },
 };
 
@@ -169,12 +170,50 @@ async function element14(mpn, env) {
   }));
 }
 
+// ---------- Octopart search page (plain TinyFish fetch): per-distributor stock + USD price breaks ----------
+// Franchised distributors only; brokers/marketplaces on Octopart are skipped.
+const AUTHORISED = /^(Digi-?Key|Mouser|Arrow|Avnet|Newark|Farnell|element14|Future Electronics|Verical|TTI|RS|Allied|TME|Rutronik|Schukat|Chip One Stop|Sager|Master Electronics|Heilind|Bisco|Onlinecomponents|Rochester)/i;
+const CUR = /^(USD|EUR|GBP|INR|CNY|JPY|CAD|AUD)$/;
+const isNum = (l) => /^[\d,]+(\.\d+)?$/.test(l);
+export function parseOctopart(text, mpn) {
+  const L = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const want = norm(mpn); const out = [];
+  for (let i = 0; i < L.length; i++) {
+    if (L[i] !== 'Bulk Pricing') continue;
+    // The product header is the nearest line above that looks like the MPN.
+    let head = null;
+    for (let k = i - 1; k >= Math.max(0, i - 40) && !head; k--) { if (L[k] === 'Specification' || L[k] === 'Talk to Us!') break; if (norm(L[k]) === want) head = L[k]; }
+    if (!head) continue;
+    const qtys = []; let j = i + 1;
+    while (j < L.length && isNum(L[j])) qtys.push(num(L[j++]));
+    while (j < L.length && !['Show All', 'Specification', 'Descriptions'].includes(L[j])) {
+      if (/^[<>]?\d+[mhdw]$/.test(L[j])) { j++; continue; }
+      const name = L[j++];
+      if (/^\d$/.test(L[j])) j++;
+      const sku = L[j++]; const nums = []; let pkg = '';
+      while (j < L.length && !CUR.test(L[j])) { if (isNum(L[j])) nums.push(num(L[j])); else pkg = L[j]; j++; if (nums.length > 3) break; }
+      const cur = L[j++]; const prices = [];
+      while (j < L.length && isNum(L[j])) prices.push(num(L[j++]));
+      if (j < L.length && /^<?\d+[mhdw]$/.test(L[j])) j++;
+      if (!CUR.test(cur || '') || !prices.length) continue;
+      const cols = qtys.slice(qtys.length - prices.length);
+      out.push({ vendor: 'octopart', distributor: name, mpn: head, manufacturer: '', description: pkg ? `Pkg: ${pkg}` : '', sku: sku.replace(/\\_/g, '_'),
+        url: `https://octopart.com/search?q=${encodeURIComponent(mpn)}`, stock: nums[0] ?? null, moq: nums[1] || 1, mult: 1, leadDays: null,
+        currency: cur === 'USD' ? 'USD' : cur, origin: 'import', gstIncluded: false, via: 'octopart',
+        priceBreaks: prices.map((p, k) => ({ qty: cols[k] || 1, price: p })) });
+    }
+  }
+  return out.filter((o) => (o.currency === 'USD' || o.currency === 'INR') && AUTHORISED.test(o.distributor)).slice(0, 8);
+}
+const octopart = async (mpn, env) => parseOctopart(await tinyFetch(env, `https://octopart.com/search?q=${encodeURIComponent(mpn)}`), mpn);
+
 export const ADAPTERS = {
   lcsc: { run: lcsc, ready: () => true },
   digikey: { run: digikey, ready: needKey('DIGIKEY_CLIENT_ID', 'DIGIKEY_CLIENT_SECRET'), keys: 'DIGIKEY_CLIENT_ID, DIGIKEY_CLIENT_SECRET' },
   mouser: { run: mouser, ready: needKey('MOUSER_API_KEY'), keys: 'MOUSER_API_KEY' },
   element14: { run: element14, ready: needKey('ELEMENT14_API_KEY'), keys: 'ELEMENT14_API_KEY' },
   evelta: { run: evelta, ready: needKey('TINYFISH_API_KEY'), keys: 'TINYFISH_API_KEY' },
+  octopart: { run: octopart, ready: needKey('TINYFISH_API_KEY'), keys: 'TINYFISH_API_KEY' },
   robu: { run: robu, ready: needKey('TINYFISH_API_KEY'), keys: 'TINYFISH_API_KEY' },
 };
 

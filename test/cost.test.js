@@ -41,3 +41,13 @@ test('parsers', () => {
   const r = parseRobu(rb, 'STM32F103C8T6');
   assert.equal(r.length, 1); assert.equal(r[0].stock, 0); assert.equal(r[0].priceBreaks[0].price, 217); assert.ok(r[0].gstIncluded);
 });
+
+test('octopart parser', async () => {
+  const { parseOctopart } = await import('../src/vendors.js');
+  const t = ['STM32F103C8T6', '$', '3.390', 'Distributor', 'SKU', 'Stock', 'Min', 'Pkg', 'Bulk Pricing', '1', '10', '100', '1,000', '10,000',
+    'Avnet', '2', 'STM32F103C8T6', '39,422', '1', 'USD', '3.124', '3.009', '2.965', '2.965', '2.965', '12h',
+    'Future Electronics', '2', 'STM32F103C8T6', '100', '10', 'Tray', 'USD', '3.590', '3.450', '3.390', '3.390', 'Show All'].join('\n');
+  const o = parseOctopart(t, 'STM32F103C8T6');
+  assert.equal(o.length, 2); assert.equal(o[0].distributor, 'Avnet'); assert.equal(o[0].stock, 39422);
+  assert.deepEqual(o[1].priceBreaks[0], { qty: 10, price: 3.59 }); assert.equal(o[1].moq, 10);
+});
