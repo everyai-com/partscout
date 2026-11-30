@@ -36,9 +36,10 @@ const need = (l) => Math.ceil(l.qty * (+st.boards || 1));
 async function init() {
   try { const v = await api('/api/vendors'); st.usdInr = v.usdInr; st.fxSource = v.fxSource; for (const x of v.vendors) st.vendors[x.id] = x; }
   catch (e) { st.err = 'Could not reach the PartScout server: ' + e.message; }
+  await loadRecent();
   const id = new URLSearchParams(location.search).get('bom');
   if (id) return loadSaved(id);
-  render();
+  st.view = 'boms'; render();
 }
 
 function offersFor(i) {
@@ -133,65 +134,99 @@ function totals() {
   return { by, total, ship, goods, tax, covered: n, lastDays, unknown, needsYou: st.solved.filter((s) => !s.pending && (!s.row || s.kind === 'warn')).length };
 }
 
-// ---------- views ----------
-function render() {
-  if (st.lines.length && Object.keys(st.quotes).length) st.solved = solve();
-  const v = VIEWS[st.view]();
-  $('#view').innerHTML = (st.err && st.view !== 'upload' ? alertBox('bad', 'Something went wrong.', st.err) : '') + v.body;
-  $('#hright').innerHTML = v.right || '';
-  $('#mcta').innerHTML = v.cta || '';
-  $('#ctx').innerHTML = `${st.lines.length ? `<span class="desk-inline">${esc(st.name || 'BOM')} · </span>` : ''}${(+st.boards).toLocaleString()} boards · <span class="desk-inline">need by </span>${fmtDate(new Date(st.needBy))}`;
-  v.bind?.();
-  bindCommon();
+// ---------- vendor logos ----------
+const DOMAINS = { lcsc: 'lcsc.com', digikey: 'digikey.com', mouser: 'mouser.com', element14: 'element14.com', evelta: 'evelta.com', robu: 'robu.in', octopart: 'octopart.com',
+  Arrow: 'arrow.com', Avnet: 'avnet.com', Newark: 'newark.com', Future: 'futureelectronics.com', Verical: 'verical.com', Rutronik: 'rutronik.com', Schukat: 'schukat.com', TTI: 'tti.com', TME: 'tme.eu', RS: 'rs-online.com', Allied: 'alliedelec.com', Sager: 'sager.com', Master: 'masterelectronics.com', Heilind: 'heilind.com', Bisco: 'bisco.com', Rochester: 'rocelec.com' };
+const COLORS = { lcsc: '#1A56DB', digikey: '#CC0000', mouser: '#0B4EA2', element14: '#E35205', evelta: '#5B2C83', robu: '#0E8A5F' };
+function vlogo(o, id) {
+  const key = id || (o.distributor ? o.distributor.split(/\s/)[0] : o.vendor);
+  const dom = DOMAINS[key]; const name = id ? st.vendors[id]?.name || id : vname(o);
+  const init = esc(name.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase());
+  return `<span class="vlogo" style="background:${COLORS[key] || '#71717A'}">${dom ? `<img src="https://www.google.com/s2/favicons?domain=${dom}&sz=64" alt="" loading="lazy" onerror="this.remove()">` : ''}${dom ? '' : init}</span>`;
 }
-function go(view) { st.view = view; st.menu = false; render(); window.scrollTo(0, 0); }
+const vcell = (o) => `<span class="vend">${vlogo(o)}${esc(vname(o))}</span>`;
+const pill = (t, k = '') => `<span class="pill ${k}">${esc(t)}</span>`;
+const kindPill = (s) => (s.pending ? '<span class="skel" style="width:90px;display:inline-block"></span>' : !s.row ? pill('No offer', 'r') : s.kind === 'warn' ? pill(s.reason, 'a') : st.picks[s.i] ? pill('Your pick', 'b') : pill(s.reason, 'g'));
+const ICON = {
+  boms: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2" width="11" height="12" rx="2"/><path d="M5 5.5h6M5 8h6M5 10.5h4"/></svg>',
+  order: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 3h2l1.5 7.5h7L14 5H5"/><circle cx="6.5" cy="13" r="1"/><circle cx="11.5" cy="13" r="1"/></svg>',
+  vendors: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 6l1.2-3.5h9.6L14 6M2 6h12v7.5H2zM6 13.5V10h4v3.5"/></svg>',
+  settings: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/></svg>',
+  upload: '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 13V3M6 7l4-4 4 4M3 13v2.5A1.5 1.5 0 004.5 17h11a1.5 1.5 0 001.5-1.5V13"/></svg>',
+};
+const toast = (t) => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove('on'), 2200); };
+
+// ---------- render ----------
+function render() {
+  if (st.lines.length && Object.keys(st.quotes).length) { st.solved = solve(); st.solved.forEach((s, i) => (s.i = i)); }
+  const v = VIEWS[st.view]();
+  $('#view').innerHTML = v.body;
+  $('#actions').innerHTML = v.actions || '';
+  $('#crumbs').innerHTML = (v.crumbs || []).map((c, i, a) => `<span class="${i < a.length - 1 ? 'c1' : ''}" ${c[1] ? `data-a="${c[1]}"` : ''}>${esc(c[0])}</span>`).join('<span class="sep">/</span>');
+  renderNav(); v.bind?.(); bindCommon(); renderDrawer();
+}
+function renderNav() {
+  const hasBom = st.lines.length > 0; const sec = { boms: ['boms', 'upload', 'reading', 'map', 'bom'], order: ['order'], vendors: ['vendors'], settings: ['settings'] };
+  const on = (k) => (sec[k].includes(st.view) ? 'on' : '');
+  $('#nav').innerHTML = [['boms', 'BOMs', st.recent?.length || ''], ...(hasBom ? [['order', 'Order', Object.keys(totals().by).length || '']] : []), ['vendors', 'Vendors', Object.values(st.vendors).filter((v) => v.enabled).length], ['settings', 'Settings', '']]
+    .map(([k, t, c]) => `<a class="${on(k)}" data-a="nav" data-v="${k === 'boms' ? (hasBom ? 'bom' : 'boms') : k}">${ICON[k]}${t}<span class="ct">${c}</span></a>`).join('');
+  $('#recent').innerHTML = (st.recent || []).slice(0, 12).map((b) => `<a class="${b.id === st.bomId ? 'on' : ''}" data-a="openbom" data-id="${b.id}">${esc(b.name || 'Untitled BOM')}</a>`).join('') || '<span class="faint" style="padding:4px 8px;font-size:12px">No saved BOMs yet</span>';
+  const live = Object.values(st.vendors).filter((v) => v.enabled).length;
+  $('#sbfoot').innerHTML = `<span style="display:flex;align-items:center;gap:6px"><span class="dot g"></span>${live} vendors live</span><span>USD→INR ${st.usdInr} <span class="faint">· ${st.fxSource.startsWith('live') ? 'live' : 'fixed'}</span></span>`;
+}
+function go(view) { st.view = view; st.menu = false; $('#sb').classList.remove('on'); render(); window.scrollTo(0, 0); }
+
+const steps = (n) => `<div class="steps">${['Upload', 'Map columns', 'Review picks'].map((t, i) => `<div data-n="${i + 1}" class="${i + 1 < n ? 'done' : i + 1 === n ? 'on' : ''}">${t}</div>`).join('')}</div>`;
 
 const VIEWS = {
+  boms() {
+    const list = st.recent || [];
+    const body = list.length ? `<div class="ph"><div><h1>BOMs</h1><div class="sub">Saved bills of materials. Prices refresh when you open one.</div></div><div class="right">${btn('New BOM', 'primary', 'data-a="newbom"')}</div></div>
+      <div class="card list"><div class="row h" style="grid-template-columns:1fr 160px 120px"><span>Name</span><span>Saved</span><span></span></div>
+      ${list.map((b) => `<div class="row" style="grid-template-columns:1fr 160px 120px;cursor:pointer" data-a="openbom" data-id="${b.id}"><span class="vend">${ICON.boms}${esc(b.name || 'Untitled BOM')}</span><span class="muted">${new Date(b.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span><span class="r" style="text-align:right">${btn('Open', 'sm')}</span></div>`).join('')}</div>`
+      : `<div class="card empty" style="margin-top:40px"><div class="ic">${ICON.upload}</div><h2>Source your first BOM</h2><p>Upload an Excel or CSV bill of materials. PartScout finds every part across DigiKey, Mouser, LCSC, element14, Robu, Evelta and Octopart distributors, then picks a vendor per line by landed cost and arrival date.</p>
+        <div style="display:flex;gap:8px;justify-content:center">${btn('Upload BOM', 'primary', 'data-a="newbom"')}${btn('Try the sample BOM', '', 'data-a="sample"')}</div></div>`;
+    return { body, crumbs: [['BOMs']], actions: '' };
+  },
   upload() {
-    const err = st.err ? alertBox('bad', st.err.split('|')[0], st.err.split('|')[1] || '') : '';
+    const err = st.err ? `<div class="banner r"><b>${esc(st.err.split('|')[0])}</b> ${esc(st.err.split('|')[1] || '')}</div>` : '';
     return {
-      body: `<div class="hero"><h1>Drop a BOM.<br><mark>Get the order.</mark></h1>
-        <p>PartScout picks the vendor for every line by landed cost and arrival date, across DigiKey, Mouser, LCSC, element14, Robu.in, Evelta and Octopart’s distributors.</p>${err}
-        <div class="card drop" id="drop"><div class="t">Drop .xlsx, .xls or .csv</div><div class="muted" style="margin:6px 0 20px">Any column order. We figure it out.</div>${btn('Choose file', 'ink', 'data-a="choose"')} ${btn('Try a sample BOM', '', 'data-a="sample"')}</div>
-        <div class="pills"><label class="pill">Boards <input type="number" min="1" id="boards" value="${st.boards}" style="width:${String(st.boards).length + 1.5}ch"></label><label class="pill datepill">Need by <b>${fmtDate(new Date(st.needBy))}</b><input type="date" id="needby" value="${st.needBy}"></label><span class="pill">Deliver to <b>India</b></span>
-        <label class="pill">Goal <select id="goal">${MODES.map(([k, t]) => `<option value="${k}" ${st.mode === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div></div>`,
-      cta: btn('Try a sample BOM', 'ink', 'data-a="sample"'),
+      crumbs: [['BOMs', 'nav-boms'], ['New BOM']],
+      body: `<div class="onb">${steps(1)}<div class="ph"><div><h1>Upload a BOM</h1><div class="sub">Excel or CSV from KiCad, Altium, Eagle or a spreadsheet. Any column order.</div></div></div>${err}
+        <div class="drop" id="drop"><div class="ic">${ICON.upload}</div><h3>Drop your BOM here</h3><p>.xlsx, .xls or .csv, up to a few thousand lines</p>${btn('Choose file', 'primary', 'data-a="choose"')} ${btn('Use sample BOM', '', 'data-a="sample"')}</div>
+        <div class="form"><div class="field"><label>Boards to build</label><input class="input" type="number" min="1" id="boards" value="${st.boards}"></div>
+        <div class="field"><label>Need by</label><input class="input" type="date" id="needby" value="${st.needBy}"></div>
+        <div class="field"><label>Optimise for</label><select class="input" id="goal">${MODES.map(([k, t]) => `<option value="${k}" ${st.mode === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
+        <div class="hint"><span>✓ Auto-detects MPN, qty, refdes</span><span>✓ Landed cost with GST + customs</span><span>✓ 7 vendor sources</span></div></div>`,
       bind() {
         const d = $('#drop');
         d.onclick = (e) => { if (!e.target.closest('button')) $('#file').click(); };
         ['dragover', 'dragenter'].forEach((t) => d.addEventListener(t, (e) => { e.preventDefault(); d.classList.add('over'); }));
         ['dragleave', 'drop'].forEach((t) => d.addEventListener(t, () => d.classList.remove('over')));
         d.addEventListener('drop', (e) => { e.preventDefault(); e.dataTransfer.files[0] && readFile(e.dataTransfer.files[0]); });
-        $('#boards').oninput = (e) => { st.boards = Math.max(1, +e.target.value || 1); $('#ctx').textContent = ''; };
-        $('#needby').onchange = (e) => { st.needBy = e.target.value || st.needBy; render(); };
+        $('#boards').oninput = (e) => { st.boards = Math.max(1, +e.target.value || 1); };
+        $('#needby').onchange = (e) => { st.needBy = e.target.value || st.needBy; };
         $('#goal').onchange = (e) => { st.mode = e.target.value; };
       },
     };
   },
   reading() {
-    const steps = st.readSteps || [];
-    return { body: `<div style="max-width:640px;margin:80px auto 0"><div class="card" style="padding:24px"><div class="mono">${esc(st.name)}</div><div class="bar"><div style="width:${st.readPct || 10}%"></div></div>
-      ${steps.map(([t, done]) => `<div style="padding:6px 0;${done ? '' : 'color:var(--c-muted)'}">${done ? '✓' : '…'} ${esc(t)}</div>`).join('')}</div></div>`, cta: btn('Cancel', '', 'data-a="home"') };
+    return { crumbs: [['BOMs', 'nav-boms'], ['New BOM']], body: `<div class="onb">${steps(1)}<div class="card reading"><div style="display:flex;align-items:center;gap:8px"><b class="mono">${esc(st.name)}</b><span class="muted" style="margin-left:auto">${st.readPct || 10}%</span></div><div class="bar"><div style="width:${st.readPct || 10}%"></div></div><div style="margin-top:12px">
+      ${(st.readSteps || []).map(([t, done]) => `<div class="row ${done ? 'ok' : ''}">${done ? '<span class="dot g"></span>' : '<span class="dot b"></span>'}${esc(t)}</div>`).join('')}</div></div></div>` };
   },
   map() {
     const hdr = st.rows[st.det.headerRow] || []; const map = st.det.map; const missing = map.mpn === undefined;
     const roleOf = (i) => Object.entries(map).find(([, c]) => c === i)?.[0] || '';
-    const understood = hdr.filter((h, i) => roleOf(i)).length;
-    const low = Object.entries(st.det.conf || {}).find(([f, c]) => c < 80 && map[f] !== undefined);
-    const top = missing ? alertBox('bad', 'Which column has the part numbers?', 'Pick it below. We need an MPN to ask vendors.')
-      : alertBox('ok', `${understood} of ${hdr.filter((h) => String(h).trim()).length} columns understood.`, low ? `Check “${hdr[map[low[0]]]}”: we guessed it holds ${FIELDS.find((f) => f[0] === low[0])[1]}.` : 'Change any that look wrong.');
-    const cards = hdr.map((h, i) => { if (!String(h).trim() && !roleOf(i)) return ''; const r = roleOf(i); const c = r ? st.det.conf?.[r] ?? 99 : 0;
-      return `<div class="card"><div class="muted" style="font-size:12px">${esc(h || 'Column ' + (i + 1))}</div>
-        <select data-col="${i}"><option value="">Skip</option>${FIELDS.map(([f, t]) => `<option value="${f}" ${r === f ? 'selected' : ''}>${t}</option>`).join('')}</select>
-        ${r ? tag(`${c}% sure`, c < 80 ? 'warn' : 'good') : tag('skipped', 'plain')}</div>`; }).join('');
-    const mcard = missing ? `<div class="card warnb"><div class="muted" style="font-size:12px">Part numbers</div><div style="font-size:17px;font-weight:600;margin:2px 0 8px">?</div>${tag('Pick a column', 'warn')}</div>` : '';
-    const prev = st.lines.slice(0, 50).map((l) => `<tr><td class="mono">${esc(l.refdes)}</td><td class="mono">${esc(l.mpn)}</td><td>${esc(l.manufacturer)}</td><td class="muted">${esc(String(l.description).slice(0, 40))}</td><td class="mono" style="text-align:right">${l.qty}</td></tr>`).join('');
-    const go_ = btn('Pick vendors →', 'ink', `data-a="fetch" ${missing || !st.lines.length ? 'disabled' : ''}`);
+    const sample = (i) => st.rows.slice(st.det.headerRow + 1, st.det.headerRow + 4).map((r) => r[i]).filter((x) => String(x).trim()).join(', ');
+    const rows = hdr.map((h, i) => { if (!String(h).trim() && !roleOf(i)) return ''; const r = roleOf(i); const c = r ? st.det.conf?.[r] ?? 99 : 0;
+      return `<div class="maprow"><b>${esc(h || 'Column ' + (i + 1))}</b><span class="arrow faint">→</span><select class="input" data-col="${i}"><option value="">Don’t import</option>${FIELDS.map(([f, t]) => `<option value="${f}" ${r === f ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <span class="conf">${r ? pill(`${c}% match`, c < 80 ? 'a' : 'g') : pill('Skipped')}</span><span class="sample">${esc(sample(i))}</span></div>`; }).join('');
+    const go_ = btn(`Find offers for ${st.lines.length} parts →`, 'primary', `data-a="fetch" ${missing || !st.lines.length ? 'disabled' : ''}`);
     return {
-      body: `<h1><span class="desk-inline">Here’s how we read your file.</span><span class="mobile-inline">How we read it</span></h1><div class="sub">${esc(st.sheet || 'Sheet 1')} · header row <input type="number" id="hdr" min="1" value="${st.det.headerRow + 1}" style="width:3.5em;font:inherit;border:1px solid var(--c-line);border-radius:6px;padding:0 4px"> · ${st.lines.length} lines</div>${top}
-        <div class="cols">${mcard}${cards}</div>
-        <div class="card tablecard desk-only"><table><thead><tr><th>Reference</th><th>MPN</th><th>Manufacturer</th><th>Description</th><th style="text-align:right">Qty</th></tr></thead><tbody>${prev || '<tr><td colspan="5" class="muted">No rows with a part number yet.</td></tr>'}</tbody></table></div>`,
-      right: go_, cta: go_,
+      crumbs: [['BOMs', 'nav-boms'], [st.name || 'New BOM']], actions: go_,
+      body: `<div class="onb" style="max-width:980px">${steps(2)}<div class="ph"><div><h1>Map columns</h1><div class="sub">${esc(st.sheet || 'Sheet 1')} · header row <input class="input" type="number" id="hdr" min="1" value="${st.det.headerRow + 1}" style="width:60px;height:24px;display:inline-block;padding:0 6px"> · ${st.lines.length} lines found</div></div><div class="right">${go_}</div></div>
+        ${missing ? '<div class="banner r"><b>Choose the part number (MPN) column.</b> We need it to ask vendors.</div>' : `<div class="banner g"><b>${Object.keys(map).length} columns matched.</b> Check them, then find offers.</div>`}
+        <div class="card"><div class="maprow h"><span>Column in your file</span><span></span><span>Imports as</span><span>Match</span><span>Sample values</span></div>${rows}</div></div>`,
       bind() {
         document.querySelectorAll('[data-col]').forEach((s) => s.onchange = () => {
           const col = +s.dataset.col; for (const [f, c] of Object.entries(st.det.map)) if (c === col) delete st.det.map[f];
@@ -202,106 +237,101 @@ const VIEWS = {
       },
     };
   },
-  compare() {
-    const t = totals(); const dl = deadlineDays();
-    const vlist = Object.values(st.vendors);
-    let head;
-    if (st.fetching) {
-      const vc = vlist.map((v) => { const p = st.progress[v.id] || { done: 0, offers: 0 }; const pct = (100 * p.done) / st.lines.length;
-        const s = !v.enabled ? tag('deep search', 'plain') : p.err && p.done === st.lines.length ? tag('errors', 'warn') : p.done === st.lines.length ? tag(`${p.offers} offers`, 'good') : tag(`${p.done} / ${st.lines.length}`, 'plain');
-        return `<div class="card"><div class="h"><b>${esc(v.name)}</b>${s}</div><div class="bar thin ${p.err ? 'warn' : ''}"><div style="width:${v.enabled ? pct : 0}%"></div></div></div>`; }).join('');
-      head = `<h1>Asking ${vlist.filter((v) => v.enabled).length} vendors about ${st.lines.length} parts…</h1><div class="sub">~${Math.max(10, Math.round(st.lines.length * 4 / 3))} s. Picks appear line by line as offers arrive.</div><div class="vgrid">${vc}</div>`;
-    } else {
-      const arriveD = t.lastDays ? arrive(t.lastDays) : null; const spare = arriveD ? Math.round((new Date(st.needBy) - arriveD) / DAY) : null;
-      const names = Object.keys(t.by).map(groupName);
-      head = `<div class="card total mobile-only"><div class="k">You pay, landed</div><div class="v">${inr(t.total, 0)}</div><div class="s">${arriveD ? 'all by ' + fmtDate(arriveD) + ' · ' : ''}${names.length} order${names.length === 1 ? '' : 's'}${t.needsYou ? ` · ${t.needsYou} need you` : ''}</div></div>
-      <div class="desk-only"><h1>${t.covered === st.lines.length ? 'We picked a vendor for every line.' : `We picked a vendor for ${t.covered} of ${st.lines.length} lines.`}</h1><div class="sub">Change the goal and every pick re-solves. Click any line to override.</div>
-      <div class="strip"><div class="card total"><div class="k">You pay, landed</div><div class="v">${inr(t.total, 0)}</div><div class="s">${inr(t.total / st.boards)} per board · GST + customs + shipping in</div></div>
-      <div class="card"><div class="k">Everything arrives</div><div class="v">${arriveD ? fmtDate(arriveD) : '—'}</div><div>${spare == null ? '' : spare >= 0 ? tag(`${spare} days spare`, 'good') : tag(`${-spare} days late`, 'warn')}${t.unknown ? ' ' + tag('some dates unknown', 'plain') : ''}</div></div>
-      <div class="card"><div class="k">Orders to place</div><div class="v">${names.length}</div><div class="muted">${esc(names.join(' · '))}</div></div>
-      <div class="card"><div class="k">Needs you</div><div class="v">${t.needsYou}</div><div class="muted">${t.needsYou ? 'lines to check' : 'all lines decided'}</div></div></div></div>`;
-    }
-    // vendor-down banner
+  bom() {
+    const t = totals(); const dl = deadlineDays(); const vlist = Object.values(st.vendors);
+    const done = st.lines.filter((l) => st.quotes[l.mpn]).length; const pct = st.lines.length ? Math.round((100 * done) / st.lines.length) : 0;
+    const arriveD = t.lastDays ? arrive(t.lastDays) : null; const spare = arriveD ? Math.round((new Date(st.needBy) - arriveD) / DAY) : null;
+    const names = Object.keys(t.by).map(groupName);
+    const kpi = (k, v, s, extra = '') => `<div class="card kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div>${extra}</div>`;
+    const kpis = `<div class="kpis">${kpi('Landed total', st.fetching && !t.total ? '<span class="skel" style="width:110px;height:20px;display:block"></span>' : inr(t.total, 0), `${inr(t.total / st.boards, 0)} per board · tax + shipping in`)}
+      ${kpi('Everything arrives', arriveD ? fmtDate(arriveD) : '—', spare == null ? `need by ${fmtDate(new Date(st.needBy))}` : spare >= 0 ? `<span style="color:var(--green)">${spare} days before need-by</span>` : `<span style="color:var(--red)">${-spare} days late</span>`)}
+      ${kpi('Orders to place', names.length, esc(names.join(', ')) || '—')}
+      ${kpi('Coverage', `${t.covered}<span class="muted" style="font-size:14px;font-weight:500"> / ${st.lines.length}</span>`, st.fetching ? `fetching… ${done}/${st.lines.length}` : `${st.lines.length - t.covered} without an offer`, `<div class="bar"><div style="width:${st.fetching ? pct : (100 * t.covered) / Math.max(1, st.lines.length)}%"></div></div>`)}
+      ${kpi('Needs attention', t.needsYou, t.needsYou ? 'lines to review' : 'all lines decided')}</div>`;
     const down = vlist.filter((v) => v.enabled && st.lines.some((l) => st.quotes[l.mpn]?.results?.some((r) => r.vendor === v.id && r.status === 'error')));
-    const banner = !st.fetching && down.length ? alertBox('bad', `${down.map((v) => v.name).join(', ')} ${down.length > 1 ? 'aren’t' : 'isn’t'} answering for some parts.`,
-      st.lines.some((l) => st.quotes[l.mpn]?.results?.some((r) => r.stale)) ? 'Using cached prices where we have them.' : 'No cached prices yet, so no picks go to it.', btn('Retry', 'sm', 'data-a="retry"')) : '';
-    const f = st.filters; const enabled = vlist.filter((v) => v.enabled || st.lines.some((l) => st.quotes[l.mpn]?.results?.some((r) => r.vendor === v.id && r.offers.length)));
-    const toolbar = `<div class="toolbar"><b>Optimise for</b><div class="seg" id="modes">${MODES.map(([k, t]) => `<button data-m="${k}" class="${st.mode === k ? 'on' : ''}">${t}</button>`).join('')}</div>
-      ${st.mode === 'deadline' ? `<label class="pill" style="padding:4px 12px">by <input type="date" id="needby2" value="${st.needBy}"></label>` : ''}
-      <span class="filters">${`<span class="tag ${f.stock ? 'on' : 'plain'}" data-a="fstock">In stock only</span>`}<span class="tag plain" data-a="fmenu">${enabled.filter((v) => !f.off.has(v.id)).length} vendors</span>
-      <span class="tag plain">Max ₹ <input type="number" id="fmax" placeholder="any" value="${f.maxUnit ?? ''}"></span>
-      ${st.menu ? `<div class="card vmenu">${enabled.map((v) => `<label><input type="checkbox" data-v="${v.id}" ${f.off.has(v.id) ? '' : 'checked'}> ${esc(v.name)}</label>`).join('')}</div>` : ''}</span></div>`;
-    // rows or empty state
-    let rows;
-    const late = st.mode === 'deadline' && st.solved.some((s) => s.row && (days(s.row) > dl));
-    const filteredOut = !st.fetching && st.solved.length && st.solved.every((s) => s.pending || !s.row) && st.lines.some((l) => st.quotes[l.mpn]?.results?.some((r) => r.offers.length));
+    let banner = '';
+    if (st.fetching) banner = `<div class="banner b"><span class="dot b"></span><b>Fetching offers from ${vlist.filter((v) => v.enabled).length} sources…</b> <span>${vlist.filter((v) => v.enabled).map((v) => { const p = st.progress[v.id]; return `${v.name} ${p ? p.done : 0}/${st.lines.length}`; }).join(' · ')}</span><span class="act">${btn('Cancel', 'sm', 'data-a="cancel"')}</span></div>`;
+    else if (down.length) banner = `<div class="banner a"><b>${down.map((v) => v.name).join(', ')} didn’t answer for some parts.</b> Using cached prices where available.<span class="act">${btn('Retry', 'sm', 'data-a="retry"')}</span></div>`;
+    const late = st.mode === 'deadline' && st.solved.some((s) => s.row && days(s.row) > dl);
     if (!st.fetching && late) {
       const saved = st.mode; st.mode = 'fastest'; const fast = solve(); st.mode = saved;
-      const fastDays = Math.max(...fast.filter((s) => s.row).map((s) => days(s.row))); const fastTotal = fast.reduce((a, s) => a + (s.row?.cost.total || 0), 0);
-      const fd = fastDays < 999 ? arrive(fastDays) : null; const pct = t.total ? Math.round((100 * (fastTotal - t.total)) / t.total) : 0;
-      rows = `<div class="card empty"><div class="t">No full set arrives by ${fmtDate(new Date(st.needBy))}.</div><div class="muted" style="margin:6px 0 18px">${fd ? `Fastest possible: everything by ${fmtDate(fd)} for ${inr(fastTotal, 0)} (${pct >= 0 ? '+' : ''}${pct}%).` : 'Some lines have no known arrival date.'}</div>
-        ${fd ? btn(`Take ${fmtDate(fd)}`, 'pick', `data-a="takedate" data-d="${iso(fd)}"`) : ''} ${btn('Clear deadline', '', 'data-a="cleardl"')}</div>`;
-    } else if (filteredOut) {
-      rows = `<div class="card empty"><div class="t">Nothing matches these filters.</div><div class="muted" style="margin:6px 0 18px">Every offer is out of stock, over your max price, or from a vendor you turned off.</div>${btn('Clear filters', 'pick', 'data-a="clearf"')}</div>`;
-    } else rows = st.lines.map((l, i) => pickRow(i)).join('');
-    const cta = btn('Order sheet →', 'ink', `data-a="summary" ${st.fetching ? 'disabled' : ''}`);
-    return { body: head + banner + (st.fetching ? '' : toolbar) + `<div class="rows">${rows}</div><div class="fine">Landed = goods + BCD 10% + SWS + IGST 18% for imports, GST 18% for Indian stores, plus per-vendor shipping. USD→INR ${st.usdInr} (${esc(st.fxSource)}). Dates assume order today. Offers cached 24h.</div>`,
-      right: st.fetching ? btn('Cancel', '', 'data-a="cancel"') : cta, cta: st.fetching ? '' : cta, bind: bindCompare };
-  },
-  detail() {
-    const i = st.detail; const l = st.lines[i]; const s = st.solved[i] || {}; const dq = st.deep[l.mpn] || {};
-    const left = `<div class="card"><div class="muted">${esc(l.refdes || '—')} · line ${i + 1} of ${st.lines.length}</div><div class="mono" style="font-size:20px;font-weight:500;margin:6px 0;word-break:break-all">${esc(l.mpn)}</div>
-      <div class="muted">${esc(l.manufacturer)}<br>${esc(l.description)}</div><div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--c-line)">Need <b>${need(l).toLocaleString()}</b> <span class="muted">(${l.qty} × ${st.boards})</span></div>
-      ${s.row ? `<div style="margin-top:16px">${tag('Picked: ' + vname(s.row.o), s.kind)}<div style="margin-top:8px" class="muted">${esc(s.reason)}.</div></div>` : ''}
-      <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">${i > 0 ? btn('← Prev', 'sm', 'data-a="prev"') : ''}${i < st.lines.length - 1 ? btn('Next →', 'sm', 'data-a="next"') : ''}</div></div>`;
-    const deepVendors = Object.keys(dq);
-    const canDeep = ['digikey', 'mouser', 'element14'];
-    let right = '';
-    if (!s.row || deepVendors.length) {
-      const res = deepVendors.flatMap((v) => (dq[v].status === 'done' ? (st.quotes[l.mpn].results.find((r) => r.vendor === v)?.offers || []).map((o) => ({ v, o })) : []));
-      right += alertBox('bad', s.row ? 'Deep search' : 'No vendor API lists this part.', deepVendors.length ? 'Reading the vendors’ sites. About 1–3 min each.' : 'Deep search reads DigiKey, Mouser and element14 in a real browser, about 2 min.', !deepVendors.length && canDeep.length ? btn('Deep search', 'ink sm', 'data-a="deep"') : '');
-      const rowsAll = offersFor(i);
-      right += res.map(({ o }) => { const r = rowsAll.find((x) => x.o === o); return `<div class="card dres"><div><b>${esc(vname(o))} · ${esc(o.sku || o.mpn)}</b><div class="muted">${o.stock != null ? o.stock.toLocaleString() + ' in stock' : 'stock not shown'}${r ? ' · ' + inr(r.cost.unitInr) + '/u landed' : ' · price not shown'} · <a href="${esc(o.url)}" target="_blank" rel="noopener">open</a></div></div>${r ? btn('Use this', 'pick sm', `data-use="${esc(r.key)}"`) : ''}</div>`; }).join('');
-      right += deepVendors.filter((v) => dq[v].status !== 'done').map((v) => `<div class="card dres"><div><b>${esc(st.vendors[v].name)}</b><div class="muted">${dq[v].status === 'error' ? esc(dq[v].note || 'failed') : `searching… ${dq[v].elapsed || 0}s`}</div></div>${dq[v].status === 'error' ? tag('failed', 'warn') : tag('~2 min', 'plain')}</div>`).join('');
-      right += deepVendors.filter((v) => dq[v].status === 'done' && !(st.quotes[l.mpn].results.find((r) => r.vendor === v)?.offers || []).length).map((v) => `<div class="card dres"><div><b>${esc(st.vendors[v].name)}</b><div class="muted">not listed</div></div>${tag('none', 'plain')}</div>`).join('');
-      if (s.row) right += '<div style="height:12px"></div>';
+      const fd = Math.max(...fast.filter((s) => s.row).map((s) => days(s.row))); const fdate = fd < 999 ? arrive(fd) : null;
+      banner += `<div class="banner a"><b>Not everything arrives by ${fmtDate(new Date(st.needBy))}.</b> ${fdate ? `Earliest full set: ${fmtDate(fdate)}.` : ''}<span class="act">${fdate ? btn(`Use ${fmtDate(fdate)}`, 'sm', `data-a="takedate" data-d="${iso(fdate)}"`) : ''}${btn('Clear deadline', 'sm', 'data-a="cleardl"')}</span></div>`;
     }
-    if (s.row) {
-      const all = [...s.cands].sort((a, b) => oosPenalty(a) + a.cost.total - oosPenalty(b) - b.cost.total); const seenG = new Set();
-      const best = all.filter((r) => r.key === s.row.key || (!seenG.has(groupOf(r.o)) && seenG.add(groupOf(r.o))));
-      const rows = (st.showAll ? all : best.filter((r, k, arr) => arr.findIndex((x) => groupOf(x.o) === groupOf(r.o)) === k || r.key === s.row.key)).sort((a, b) => a.cost.total - b.cost.total); const mx = Math.max(...rows.map((r) => r.cost.unitInr * (1 + r.cost.tax / r.cost.base || 0)));
-      const per = (r) => r.cost.total / r.cost.orderQty;
-      const mxp = Math.max(...rows.map(per));
-      const bars = rows.map((r) => { const on = r.key === s.row.key; const d = arrive(r.cost.days);
-        return `<div class="brow" data-use="${esc(r.key)}" style="cursor:pointer"><div style="display:flex;gap:8px;align-items:center">${badge(r.o)}<div><b>${esc(vname(r.o))}</b><div class="muted" style="font-size:12px">${esc(vsub(r.o) || r.o.sku || '')}</div></div></div><div class="b ${on ? 'pk' : ''} ${r.cost.inStock === false ? 'hatch' : ''}" style="width:${Math.max(4, (100 * per(r)) / mxp).toFixed(0)}%"></div>
-          <span class="num" style="text-align:right">${inr(per(r))}</span><span style="color:${r.cost.inStock === false ? 'var(--c-warn)' : 'var(--c-good)'}">${d ? fmtDate(d) : '—'}</span><span class="muted hide-m" style="text-align:right">${r.o.stock == null ? '—' : r.o.stock.toLocaleString()}</span>
-          <span class="hide-m" style="text-align:right">${on ? tag('picked') : `<a href="${esc(r.o.url)}" target="_blank" rel="noopener" class="muted" onclick="event.stopPropagation()">open ↗</a>`}</span></div>`; }).join('');
-      const b = s.row.o; const sorted = [...b.priceBreaks].sort((x, y) => x.qty - y.qty); const applies = [...sorted].reverse().find((x) => s.row.cost.orderQty >= x.qty) || sorted[0];
-      const fx = b.currency === 'USD' ? st.usdInr : 1;
-      right += `<div class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><b>Landed price per unit, all offers</b><span class="muted">hatched = not enough stock · click to pick</span></div><div style="margin-top:10px">${bars}</div>${all.length > rows.length || st.showAll ? `<div style="margin-top:10px">${btn(st.showAll ? 'Best offer per vendor' : `Show all ${all.length} offers`, 'sm', 'data-a="showall"')}</div>` : ''}</div><div style="height:12px"></div>
-        <div class="card"><b>${esc(vname(b))} price breaks</b> <span class="muted">you order ${s.row.cost.orderQty.toLocaleString()}${s.row.cost.orderQty !== need(l) ? ` (MOQ/multiple)` : ''}, so the ${applies.qty.toLocaleString()}+ break applies</span>
-        <div class="breaks">${sorted.map((x) => `<div class="${x === applies ? 'on' : ''}"><div class="q">${x.qty.toLocaleString()}+</div><div class="num">${inr(x.price * fx)}</div></div>`).join('')}</div>
-        <div class="muted" style="margin-top:12px;font-size:13px">Goods ${inr(s.row.cost.base)} · tax/duty ${inr(s.row.cost.tax)} · line ${inr(s.row.cost.total)} · <a href="${esc(b.url)}" target="_blank" rel="noopener">open on ${esc(vname(b))} ↗</a></div></div>`;
-    }
-    const keep = btn('Keep pick', 'ink', 'data-a="compare"');
-    return { body: `<div class="detail"><div>${left}</div><div>${right}</div></div>`, right: btn('← All lines', '', 'data-a="compare"') + keep, cta: s.row ? keep : btn('← All lines', 'ink', 'data-a="compare"'), bind: bindDetail };
-  },
-  summary() {
-    const t = totals(); const groups = Object.entries(t.by); const arriveD = t.lastDays ? arrive(t.lastDays) : null;
-    const carts = groups.map(([g, v]) => `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:18px">${esc(groupName(g))}</b>${tag(cartDays(v), 'plain')}</div>
-      <div class="amt">${inr(v.total, 0)}</div>${v.lines.map(({ i, s }) => `<div class="li"><span>${esc(st.lines[i].mpn.slice(0, 22))}</span><span class="muted">×${s.row.cost.orderQty.toLocaleString()}</span></div>`).join('')}
-      <div class="muted" style="font-size:12px;margin-top:8px">goods ${inr(v.goods, 0)} · tax ${inr(v.tax, 0)} · ship ${v.ship ? inr(v.ship, 0) : 'free'}</div><div style="margin-top:12px">${btn('Cart CSV ↓', 'sm', `data-cart="${esc(g)}"`)}</div></div>`).join('');
-    const missing = st.solved.filter((s) => !s.row).length;
-    const sv = st.saved ? alertBox('ok', 'Saved, link copied.', `${st.saved} · prices as of ${new Date().toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`) : '';
-    const customs = st.solved.reduce((a, s) => a + (s.row && s.row.o.origin === 'import' ? s.row.cost.tax : 0), 0);
-    return {
-      body: `<h1 style="margin-bottom:16px">Your order: ${groups.length} cart${groups.length === 1 ? '' : 's'}, ${inr(t.total, 0)}${arriveD ? `, all by ${fmtDate(arriveD)}` : ''}.</h1>${sv}
-        ${missing ? alertBox('bad', `${missing} line${missing > 1 ? 's have' : ' has'} no vendor.`, 'They are listed in the Excel export as unsourced.', btn('Review', 'sm', 'data-a="compare"')) : ''}
-        <div class="carts">${carts}</div>
-        <div class="foot">${btn('Export Excel', 'ink', 'data-a="xlsx"')}${btn('PDF for approval', '', 'data-a="print"')}${btn('Save & share link', '', 'data-a="save"')}
-        <span class="muted">Goods ${inr(t.goods, 0)} · GST ${inr(t.tax - customs, 0)} · customs + IGST ${inr(customs, 0)} · shipping ${inr(t.ship, 0)}</span></div>`,
-      right: btn('← Back to picks', '', 'data-a="compare"'), cta: btn('Export Excel', 'ink', 'data-a="xlsx"'),
+    const f = st.filters; const q = (st.q || '').toLowerCase();
+    const enabled = vlist.filter((v) => v.enabled);
+    const toolbar = `<div class="tb"><div class="seg" id="modes">${MODES.map(([k, t2]) => `<button data-m="${k}" class="${st.mode === k ? 'on' : ''}">${t2}</button>`).join('')}</div>
+      ${st.mode === 'deadline' ? `<input class="input" type="date" id="needby2" value="${st.needBy}" style="width:150px;height:28px">` : ''}
+      <span class="grow"></span><input class="filter-search" id="q" placeholder="Filter parts…" value="${esc(st.q || '')}">
+      <button class="chipbtn ${f.stock ? 'on' : ''}" data-a="fstock">In stock</button>
+      <span style="position:relative"><button class="chipbtn ${f.off.size ? 'on' : ''}" data-a="fmenu">Vendors${f.off.size ? ` · ${enabled.length - f.off.size}` : ''}</button>${st.menu ? `<div class="card menu" style="right:0">${enabled.map((v) => `<label><input type="checkbox" data-v="${v.id}" ${f.off.has(v.id) ? '' : 'checked'}>${vlogo(null, v.id)}${esc(v.name)}</label>`).join('')}</div>` : ''}</span>
+      <label class="chipbtn ${f.maxUnit ? 'on' : ''}">Max ₹/unit <input type="number" id="fmax" placeholder="any" value="${f.maxUnit ?? ''}"></label>
+      ${f.stock || f.off.size || f.maxUnit ? btn('Clear', 'ghost sm', 'data-a="clearf"') : ''}</div>`;
+    const rows = st.lines.map((l, i) => ({ l, i, s: st.solved[i] || { pending: true, i } })).filter(({ l }) => !q || `${l.mpn} ${l.description} ${l.refdes} ${l.manufacturer}`.toLowerCase().includes(q));
+    const tr = ({ l, i, s }) => {
+      const r = s.row; const d = r && arrive(r.cost.days);
+      const alts = r ? alternatives(s).map((a) => { const dd = a.cost.total - r.cost.total; return `<span class="alt">${vlogo(a.o)}<span class="num">${dd >= 0 ? '+' : '−'}${kinr(Math.abs(dd))}</span></span>`; }).join('') : '';
+      return `<tr data-i="${i}" class="${st.drawer === i ? 'sel' : ''}"><td class="idx">${String(i + 1).padStart(2, '0')}</td>
+        <td class="part"><div class="m">${esc(l.mpn)}</div><div class="d">${esc([l.manufacturer, l.description].filter(Boolean).join(' · '))}</div></td>
+        <td class="r num">${need(l).toLocaleString()}</td>
+        <td>${s.pending ? '<span class="skel" style="width:90px;display:inline-block"></span>' : r ? vcell(r.o) : st.deep[l.mpn] && Object.values(st.deep[l.mpn]).some((x) => x.status === 'running') ? '<span class="muted">Deep search…</span>' : btn('Deep search', 'sm', `data-deep="${i}"`)}</td>
+        <td class="hide-m">${kindPill({ ...s, i })}</td>
+        <td class="r num hide-m">${r ? inr(r.cost.total / r.cost.orderQty) : ''}</td>
+        <td class="r num" style="font-weight:500">${r ? inr(r.cost.total, 0) : s.pending ? '<span class="skel" style="width:50px;display:inline-block"></span>' : '—'}</td>
+        <td class="hide-m">${r ? (d ? `<span class="${st.mode === 'deadline' && days(r) > dl ? '' : ''}">${fmtDate(d)}</span>` : '<span class="faint">unknown</span>') : ''}</td>
+        <td class="r num hide-m">${r ? (r.o.stock == null ? '<span class="faint">—</span>' : r.o.stock.toLocaleString()) : ''}</td>
+        <td class="hide-m"><div class="alts">${alts}</div></td></tr>`;
     };
+    const table = `<div class="tablewrap"><table class="dt"><thead><tr><th>#</th><th>Part</th><th class="r">Qty</th><th>Vendor</th><th class="hide-m">Why</th><th class="r hide-m">Unit</th><th class="r">Line total</th><th class="hide-m">Arrives</th><th class="r hide-m">Stock</th><th class="hide-m">Alternatives</th></tr></thead>
+      <tbody>${rows.map(tr).join('') || `<tr><td colspan="10"><div class="empty" style="padding:30px"><h2>No parts match “${esc(st.q)}”</h2></div></td></tr>`}</tbody></table></div>`;
+    const allOut = !st.fetching && st.solved.length && st.solved.every((s) => s.pending || !s.row) && st.lines.some((l) => st.quotes[l.mpn]?.results?.some((r) => r.offers.length));
+    const body = `<div class="ph"><div><h1>${esc(st.name || 'BOM')}</h1><div class="sub">${st.lines.length} lines · ${(+st.boards).toLocaleString()} boards · need by ${fmtDate(new Date(st.needBy))}</div></div></div>${kpis}${banner}${toolbar}
+      ${allOut ? `<div class="card empty"><h2>No offers match these filters</h2><p>Every offer is out of stock, above your max price, or from a vendor you turned off.</p>${btn('Clear filters', 'primary', 'data-a="clearf"')}</div>` : table}
+      <div class="foot">Landed = goods + BCD 10% + SWS + IGST 18% for imports, GST 18% for India-billed vendors, plus per-vendor shipping. Dates assume ordering today. Prices cached 24h.</div>`;
+    return { body, crumbs: [['BOMs', 'nav-boms'], [st.name || 'BOM']], actions: `${btn('Save & share', '', 'data-a="save"')}${btn('Export', '', 'data-a="xlsx"')}${btn('Review order →', 'primary', `data-a="order" ${st.fetching ? 'disabled' : ''}`)}`, bind: bindBom };
+  },
+  order() {
+    const t = totals(); const groups = Object.entries(t.by); const arriveD = t.lastDays ? arrive(t.lastDays) : null; const missing = st.solved.filter((s) => !s.row).length;
+    const customs = st.solved.reduce((a, s) => a + (s.row && s.row.o.origin === 'import' ? s.row.cost.tax : 0), 0);
+    const carts = groups.map(([g, v]) => { const any = v.lines[0].s.row.o;
+      return `<div class="card cart"><div class="h">${vlogo(any)}<b>${esc(groupName(g))}</b>${pill(cartDays(v))}<span class="amt">${inr(v.total, 0)}</span></div>
+      ${v.lines.map(({ i, s }) => `<div class="li"><span class="mono">${esc(st.lines[i].mpn)}</span><span class="muted num">×${s.row.cost.orderQty.toLocaleString()} · ${inr(s.row.cost.total, 0)}</span></div>`).join('')}
+      <div class="f">Goods ${inr(v.goods, 0)} · tax ${inr(v.tax, 0)} · ship ${v.ship ? inr(v.ship, 0) : 'free'}${btn('Cart CSV', 'sm', `data-cart="${esc(g)}"`)}</div></div>`; }).join('');
+    return {
+      crumbs: [['BOMs', 'nav-boms'], [st.name || 'BOM', 'nav-bom'], ['Order']],
+      actions: `${btn('PDF', '', 'data-a="print"')}${btn('Save & share', '', 'data-a="save"')}${btn('Export Excel', 'primary', 'data-a="xlsx"')}`,
+      body: `<div class="ph"><div><h1>Order</h1><div class="sub">${groups.length} cart${groups.length === 1 ? '' : 's'}${arriveD ? ` · everything by ${fmtDate(arriveD)}` : ''}</div></div></div>
+        ${st.saved ? `<div class="banner g"><b>Saved. Link copied.</b> <a href="${esc(st.saved)}">${esc(st.saved)}</a></div>` : ''}
+        ${missing ? `<div class="banner a"><b>${missing} line${missing > 1 ? 's have' : ' has'} no vendor.</b> They’re marked UNSOURCED in the export.<span class="act">${btn('Review', 'sm', 'data-a="nav-bom"')}</span></div>` : ''}
+        <div class="carts">${carts}</div>
+        <div class="card totals"><div><div class="k">Goods</div><div class="v">${inr(t.goods, 0)}</div></div><div><div class="k">GST</div><div class="v">${inr(t.tax - customs, 0)}</div></div><div><div class="k">Customs + IGST</div><div class="v">${inr(customs, 0)}</div></div><div><div class="k">Shipping</div><div class="v">${inr(t.ship, 0)}</div></div><div><div class="k">Landed total</div><div class="v">${inr(t.total, 0)}</div></div></div>`,
+    };
+  },
+  vendors() {
+    const cov = (id) => st.lines.filter((l) => st.quotes[l.mpn]?.results?.some((r) => r.vendor === id && r.offers.length)).length;
+    const rows = Object.entries(st.vendors).map(([id, v]) => `<div class="row"><span class="vend">${vlogo(null, id)}<span><b style="font-weight:500">${esc(v.name)}</b><br><span class="muted" style="font-size:12px">${id === 'octopart' ? 'Arrow, Avnet, Newark, Future, Verical… via TinyFish' : ['evelta', 'robu'].includes(id) ? 'Store search via TinyFish' : id === 'lcsc' ? 'Public catalogue API' : 'Official API'}</span></span></span>
+      <span>${v.enabled ? pill('Live', 'g') : pill('Needs key', 'a')}</span><span class="muted">${v.origin === 'india' ? 'INR · GST only' : 'USD · import duty'}</span><span class="muted">${v.shipDays[0]}–${v.shipDays[1]} days</span>
+      <span class="muted">${v.currency === 'USD' ? '$' : '₹'}${v.ship.cost} shipping${v.ship.freeOver ? `, free over ${v.currency === 'USD' ? '$' : '₹'}${v.ship.freeOver.toLocaleString()}` : ''}</span><span class="num" style="text-align:right">${st.lines.length && Object.keys(st.quotes).length ? `${cov(id)}/${st.lines.length} parts` : ''}</span></div>`).join('');
+    return { crumbs: [['Vendors']], body: `<div class="ph"><div><h1>Vendors</h1><div class="sub">Sources PartScout queries for every part. Keys live in the Cloudflare Secrets Store.</div></div></div>
+      <div class="card list"><div class="row h"><span>Vendor</span><span>Status</span><span>Pricing</span><span>Delivery</span><span>Shipping</span><span style="text-align:right">Coverage</span></div>${rows}</div>` };
+  },
+  settings() {
+    return { crumbs: [['Settings']], body: `<div class="ph"><div><h1>Settings</h1><div class="sub">Defaults for new BOMs and how landed cost is computed.</div></div></div><div class="settings">
+      <div class="card"><div class="h"><b>Build</b><span>Used to size every order line.</span></div>
+        <div class="r"><label>Boards to build</label><input class="input" type="number" id="s-boards" min="1" value="${st.boards}" style="max-width:160px"></div>
+        <div class="r"><label>Need by</label><input class="input" type="date" id="s-needby" value="${st.needBy}" style="max-width:180px"></div>
+        <div class="r"><label>Default goal</label><select class="input" id="s-goal" style="max-width:220px">${MODES.map(([k, t]) => `<option value="${k}" ${st.mode === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div class="r"><label>Deliver to</label><span>India</span></div></div>
+      <div class="card"><div class="h"><b>Landed cost</b><span>Applied to every offer.</span></div>
+        <div class="r"><label>USD → INR</label><span class="num">${st.usdInr} <span class="muted">(${esc(st.fxSource)})</span></span></div>
+        <div class="r"><label>Imports (LCSC, Octopart distributors)</label><span>BCD 10% + SWS 10% of BCD + IGST 18%</span></div>
+        <div class="r"><label>India-billed (DigiKey IN, Mouser IN, element14, Robu, Evelta)</label><span>GST 18% (unless the price includes it)</span></div>
+        <div class="r"><label>Price cache</label><span>24 hours, per vendor and part</span></div></div></div>`,
+      bind() {
+        $('#s-boards').onchange = (e) => { st.boards = Math.max(1, +e.target.value || 1); toast('Boards updated'); render(); };
+        $('#s-needby').onchange = (e) => { st.needBy = e.target.value || st.needBy; toast('Need-by updated'); render(); };
+        $('#s-goal').onchange = (e) => { st.mode = e.target.value; toast('Goal updated'); render(); };
+      } };
   },
 };
 
@@ -310,52 +340,115 @@ function cartDays(v) {
   if (!ds.length) return 'date unknown';
   const lo = Math.min(...ds), hi = Math.max(...ds); return lo === hi ? `${hi} days` : `${lo}–${hi} days`;
 }
-function pickRow(i) {
-  const l = st.lines[i]; const s = st.solved[i] || { pending: true };
-  const id = `<span class="idx">${String(i + 1).padStart(2, '0')}</span><div><div class="mpn">${esc(l.mpn)}</div><div class="desc">${esc([l.refdes, String(l.description || '').slice(0, 34)].filter(Boolean).join(' · '))} · ×${need(l).toLocaleString()}</div></div>`;
-  if (s.pending) return `<div class="card prow">${id}<div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`;
-  if (!s.row) {
-    const dq = st.deep[l.mpn] || {}; const running = Object.values(dq).some((d) => d.status === 'running');
-    const canDeep = true;
-    return `<div class="card prow warnb" data-i="${i}">${id}<div class="pk">${tag('No offer', 'warn')}<div style="font-size:20px;font-weight:600;margin-top:6px">${running ? 'Searching vendor sites…' : Object.keys(dq).length ? 'Not found by deep search' : 'Not listed by any vendor we reach'}</div><div class="muted">${running ? 'About 2 min per vendor' : 'Deep search reads DigiKey, Mouser, element14 sites, about 2 min'}</div></div>
-      <div>${canDeep && !running ? btn('Deep search', 'ink', `data-deep="${i}"`) : running ? tag('searching', 'plain') : ''}</div><div class="lt"><div class="n">—</div></div></div>`;
+
+// ---------- drawer (part detail) ----------
+function renderDrawer() {
+  const on = st.drawer != null && st.view === 'bom' && st.lines[st.drawer];
+  $('#drawer').classList.toggle('on', !!on); $('#scrim').classList.toggle('on', !!on);
+  if (!on) return;
+  const i = st.drawer; const l = st.lines[i]; const s = st.solved[i] || {}; const dq = st.deep[l.mpn] || {};
+  let body = '';
+  if (s.row) {
+    const r = s.row; const d = arrive(r.cost.days);
+    body += `<div class="sec"><h4>Pick ${kindPill({ ...s, i })}</h4><div class="facts"><div><div class="k">Vendor</div><div class="v">${vcell(r.o)}</div></div><div><div class="k">Line total</div><div class="v">${inr(r.cost.total, 0)}</div></div><div><div class="k">Arrives</div><div class="v">${d ? fmtDate(d) : '—'}</div></div><div><div class="k">Order qty</div><div class="v">${r.cost.orderQty.toLocaleString()}</div></div></div></div>`;
+    const all = [...s.cands].sort((a, b) => a.cost.total - b.cost.total); const seen = new Set();
+    const best = all.filter((x) => x.key === r.key || (!seen.has(groupOf(x.o)) && seen.add(groupOf(x.o))));
+    const rows = st.showAll ? all : best; const per = (x) => x.cost.total / x.cost.orderQty; const mx = Math.max(...rows.map(per));
+    body += `<div class="sec"><h4>Offers · landed per unit <span class="faint" style="text-transform:none;font-weight:400;letter-spacing:0">hatched = short stock · click to pick</span></h4>
+      ${rows.map((x) => { const dd = arrive(x.cost.days); return `<div class="offer ${x.key === r.key ? 'on' : ''}" data-use="${esc(x.key)}"><div class="nm">${vlogo(x.o)}<div><b>${esc(vname(x.o))}</b><small>${esc(x.o.distributor ? 'via Octopart · ' + (x.o.sku || '') : x.o.sku || '')}</small></div></div>
+        <div class="hide-m"><div class="b ${x.cost.inStock === false ? 'hatch' : ''}" style="width:${Math.max(6, (100 * per(x)) / mx).toFixed(0)}%"></div></div><span class="num" style="text-align:right">${inr(per(x))}</span>
+        <span style="color:${x.cost.inStock === false ? 'var(--red)' : 'var(--text-2)'}">${dd ? fmtDate(dd) : '—'}</span><span class="num muted hide-m" style="text-align:right">${x.o.stock == null ? '—' : x.o.stock.toLocaleString()}</span>
+        <a class="hide-m" href="${esc(x.o.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="text-align:right">Open ↗</a></div>`; }).join('')}
+      ${all.length > best.length ? `<div style="margin-top:6px">${btn(st.showAll ? 'Best offer per vendor' : `Show all ${all.length} offers`, 'ghost sm', 'data-a="showall"')}</div>` : ''}</div>`;
+    const b = r.o; const sorted = [...b.priceBreaks].sort((x, y) => x.qty - y.qty); const applies = [...sorted].reverse().find((x) => r.cost.orderQty >= x.qty) || sorted[0]; const fx = b.currency === 'USD' ? st.usdInr : 1;
+    body += `<div class="sec"><h4>${esc(vname(b))} price breaks</h4><div class="breaks">${sorted.slice(0, 7).map((x) => `<div class="${x === applies ? 'on' : ''}"><div class="q">${x.qty.toLocaleString()}+</div><div class="num">${inr(x.price * fx)}</div></div>`).join('')}</div>
+      <div class="muted" style="margin-top:8px;font-size:12px">Ordering ${r.cost.orderQty.toLocaleString()}${r.cost.orderQty !== need(l) ? ' (MOQ / multiple)' : ''} · goods ${inr(r.cost.base)} · tax ${inr(r.cost.tax)} · <a href="${esc(b.url)}" target="_blank" rel="noopener">Open on ${esc(vname(b))} ↗</a></div></div>`;
   }
-  const r = s.row; const d = arrive(r.cost.days);
-  const alts = alternatives(s).map((a) => { const dd = a.cost.total - r.cost.total; const ad = arrive(a.cost.days);
-    return `<div class="a"><span>${badge(a.o)}${esc(vname(a.o))}</span><span class="d">${dd >= 0 ? '+' : '−'}${inr(Math.abs(dd), 0)} · ${ad ? fmtDate(ad) : '—'}</span></div>`; }).join('');
-  return `<div class="card prow ${s.kind === 'warn' ? 'warnb' : ''}" data-i="${i}">${id}
-    <div class="pk">${tag(s.reason, s.kind)}<div style="display:flex;align-items:baseline;gap:10px;margin-top:6px;flex-wrap:wrap"><span class="vend">${badge(r.o)}${esc(vname(r.o))}</span><span class="num desk-inline" style="font-size:15px">${inr(r.cost.total / r.cost.orderQty)}/u</span><span class="muted mobile-inline">arrives ${d ? fmtDate(d) : '—'}</span>${vsub(r.o) ? `<span class="muted" style="font-size:12px">${vsub(r.o)}</span>` : ''}</div>
-    <div class="meta">${r.o.stock == null ? 'stock not shown' : r.o.stock.toLocaleString() + ' in stock'} · arrives ${d ? fmtDate(d) : 'date unknown'} · MOQ ${Math.max(r.o.moq || 1, 1).toLocaleString()}</div></div>
-    <div class="alts">${alts ? `<div class="or">OR</div>${alts}` : '<div class="or">only offer</div>'}</div>
-    <div class="lt"><div class="n">${inr(r.cost.total, 0)}</div><div class="l">line total</div></div></div>`;
+  const dv = Object.keys(dq);
+  if (!s.row || dv.length) {
+    body += `<div class="sec"><h4>Deep search</h4>${!s.row && !dv.length ? `<div class="banner a"><b>No vendor lists this part.</b> Deep search drives a browser on DigiKey, Mouser and element14 (about 2 min).<span class="act">${btn('Run deep search', 'primary sm', 'data-a="deep"')}</span></div>` : ''}
+      ${dv.map((v) => { const x = dq[v]; const offers = x.status === 'done' ? (st.quotes[l.mpn].results.find((rr) => rr.vendor === v)?.offers || []).filter((o) => o.via === 'agent') : [];
+        return `<div class="offer" style="cursor:default"><div class="nm">${vlogo(null, v)}<div><b>${esc(st.vendors[v]?.name || v)}</b><small>${x.status === 'running' ? `Searching… ${x.elapsed || 0}s` : x.status === 'error' ? esc(x.note || 'Failed') : offers.length ? `${offers.length} found` : 'Not listed'}</small></div></div><span></span><span></span><span></span><span></span>
+        <span style="text-align:right">${x.status === 'running' ? pill('Running', 'b') : x.status === 'error' ? pill('Failed', 'r') : offers.length ? pill('Found', 'g') : pill('None')}</span></div>`; }).join('')}</div>`;
+  }
+  $('#drawer').innerHTML = `<div class="dh"><div><div class="t">${esc(l.mpn)}</div><div class="s">${esc([l.manufacturer, l.description].filter(Boolean).join(' · '))}</div>
+    <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${pill(`Line ${i + 1} of ${st.lines.length}`)}${l.refdes ? pill(l.refdes.length > 28 ? l.refdes.slice(0, 28) + '…' : l.refdes) : ''}${pill(`Need ${need(l).toLocaleString()} (${l.qty} × ${st.boards})`)}</div></div>
+    <div class="x">${btn('↑', 'sm', `data-a="prev" ${i ? '' : 'disabled'}`)}${btn('↓', 'sm', `data-a="next" ${i < st.lines.length - 1 ? '' : 'disabled'}`)}${btn('✕', 'sm ghost', 'data-a="close"')}</div></div>
+    <div class="db">${body}</div><div class="df">${st.picks[i] ? btn('Reset to auto-pick', '', 'data-a="unpick"') : ''}${btn('Done', 'primary', 'data-a="close"')}</div>`;
+  $('#drawer').querySelectorAll('[data-use]').forEach((e) => e.onclick = () => { st.picks[st.drawer] = e.dataset.use; toast('Pick updated'); render(); });
+  bindCommon($('#drawer'));
 }
 
-// ---------- binding ----------
-function bindCommon() {
-  document.querySelectorAll('[data-a]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); ACTIONS[b.dataset.a]?.(b); });
+// ---------- command palette ----------
+function cmdItems() {
+  const items = [
+    { g: 'Actions', t: 'New BOM', a: () => ACTIONS.newbom() }, { g: 'Actions', t: 'Try the sample BOM', a: () => ACTIONS.sample() },
+    ...(st.lines.length ? [{ g: 'Actions', t: 'Export Excel', a: () => ACTIONS.xlsx() }, { g: 'Actions', t: 'Save & share link', a: () => ACTIONS.save() }, { g: 'Actions', t: 'Review order', a: () => go('order') },
+      ...MODES.map(([k, t]) => ({ g: 'Optimise', t: `Optimise for ${t.toLowerCase()}`, a: () => { st.mode = k; go('bom'); } })),
+      ...st.lines.map((l, i) => ({ g: 'Parts', t: l.mpn, m: [l.description, st.solved[i]?.row ? vname(st.solved[i].row.o) : 'no offer'].filter(Boolean).join(' · '), a: () => { go('bom'); st.drawer = i; render(); } }))] : []),
+    { g: 'Go to', t: 'BOMs', a: () => go(st.lines.length ? 'bom' : 'boms') }, { g: 'Go to', t: 'Vendors', a: () => go('vendors') }, { g: 'Go to', t: 'Settings', a: () => go('settings') },
+    ...(st.recent || []).map((b) => ({ g: 'Saved BOMs', t: b.name || 'Untitled BOM', a: () => openBom(b.id) })),
+  ];
+  return items;
 }
-function bindCompare() {
+function openCmdk() {
+  const el = $('#cmdk'); el.classList.add('on'); el.innerHTML = '<div class="box"><input id="cq" placeholder="Search parts, vendors, actions…" autocomplete="off"><div class="res" id="cres"></div></div>';
+  let sel = 0; let list = [];
+  const draw = () => {
+    const q = $('#cq').value.toLowerCase(); list = cmdItems().filter((x) => !q || `${x.t} ${x.m || ''}`.toLowerCase().includes(q)).slice(0, 40); sel = Math.min(sel, Math.max(0, list.length - 1));
+    let g = ''; $('#cres').innerHTML = list.map((x, k) => `${x.g !== g ? `<div class="grp">${(g = x.g)}</div>` : ''}<div class="it ${k === sel ? 'on' : ''}" data-k="${k}">${x.g === 'Parts' ? `<span class="mono">${esc(x.t)}</span>` : esc(x.t)}<span class="meta">${esc(x.m || '')}</span></div>`).join('') || '<div class="grp">No results</div>';
+    $('#cres').querySelectorAll('.it').forEach((e) => e.onclick = () => run(+e.dataset.k));
+  };
+  const run = (k) => { const x = list[k]; closeCmdk(); x?.a(); };
+  $('#cq').oninput = () => { sel = 0; draw(); };
+  $('#cq').onkeydown = (e) => { if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, list.length - 1); draw(); e.preventDefault(); } else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); } else if (e.key === 'Enter') run(sel); else if (e.key === 'Escape') closeCmdk(); };
+  el.onclick = (e) => { if (e.target === el) closeCmdk(); };
+  draw(); $('#cq').focus();
+}
+const closeCmdk = () => $('#cmdk').classList.remove('on');
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#cmdk').classList.contains('on') ? closeCmdk() : openCmdk(); }
+  else if (e.key === 'Escape') { if ($('#cmdk').classList.contains('on')) closeCmdk(); else if (st.drawer != null) { st.drawer = null; render(); } }
+  else if (st.drawer != null && !/input|select/i.test(e.target.tagName) && (e.key === 'j' || e.key === 'ArrowDown') && st.drawer < st.lines.length - 1) { st.drawer++; render(); }
+  else if (st.drawer != null && !/input|select/i.test(e.target.tagName) && (e.key === 'k' || e.key === 'ArrowUp') && st.drawer > 0) { st.drawer--; render(); }
+});
+$('#scrim').onclick = () => { st.drawer = null; render(); };
+
+// ---------- binding ----------
+function bindCommon(root = document) {
+  root.querySelectorAll('[data-a]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); const a = b.dataset.a; if (a.startsWith('nav-')) return go(a.slice(4)); ACTIONS[a]?.(b); });
+}
+function bindBom() {
   $('#modes')?.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { st.mode = b.dataset.m; render(); } });
   $('#needby2')?.addEventListener('change', (e) => { st.needBy = e.target.value || st.needBy; render(); });
   $('#fmax')?.addEventListener('change', (e) => { st.filters.maxUnit = +e.target.value || null; render(); });
-  document.querySelectorAll('.vmenu input').forEach((c) => c.onchange = () => { c.checked ? st.filters.off.delete(c.dataset.v) : st.filters.off.add(c.dataset.v); render(); });
-  document.querySelectorAll('.prow[data-i]').forEach((r) => r.onclick = (e) => { if (e.target.closest('button')) return; st.detail = +r.dataset.i; go('detail'); });
+  const q = $('#q'); if (q) q.oninput = (e) => { st.q = e.target.value; const pos = e.target.selectionStart; render(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); };
+  document.querySelectorAll('.menu input').forEach((c) => c.onchange = () => { c.checked ? st.filters.off.delete(c.dataset.v) : st.filters.off.add(c.dataset.v); render(); });
+  document.querySelectorAll('.dt tbody tr[data-i]').forEach((r) => r.onclick = (e) => { if (e.target.closest('button')) return; st.drawer = +r.dataset.i; render(); });
   document.querySelectorAll('[data-deep]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); deepSearch(st.lines[+b.dataset.deep].mpn); });
 }
-function bindDetail() {
-  document.querySelectorAll('[data-use]').forEach((b) => b.onclick = () => { st.picks[st.detail] = b.dataset.use; render(); });
-}
+
+async function loadRecent() { try { st.recent = await api('/api/boms'); } catch { st.recent = []; } }
+async function openBom(id) { history.replaceState(null, '', '?bom=' + id); st.drawer = null; await loadSaved(id); }
 
 const ACTIONS = {
+  newbom: () => { st.err = ''; st.drawer = null; go('upload'); },
+  menu: () => $('#sb').classList.toggle('on'),
+  cmdk: () => openCmdk(),
+  nav: (b) => go(b.dataset.v),
+  openbom: (b) => openBom(b.dataset.id),
   choose: () => $('#file').click(),
   sample: async () => { const t = await fetch('/sample-bom.csv').then((r) => r.text()); readFile(new File([t], 'sample-15-line.csv', { type: 'text/csv' })); },
   home: () => { st.err = ''; go('upload'); },
   fetch: () => fetchAll(),
   cancel: () => { st.cancel = true; },
-  summary: () => go('summary'),
-  compare: () => go('compare'),
-  prev: () => { st.detail--; render(); }, next: () => { st.detail++; render(); },
-  deep: () => deepSearch(st.lines[st.detail].mpn),
+  order: () => go('order'),
+  summary: () => go('order'),
+  compare: () => go('bom'),
+  close: () => { st.drawer = null; render(); },
+  prev: () => { st.drawer--; render(); }, next: () => { st.drawer++; render(); },
+  unpick: () => { delete st.picks[st.drawer]; render(); },
+  deep: () => deepSearch(st.lines[st.drawer].mpn),
   showall: () => { st.showAll = !st.showAll; render(); },
   fstock: () => { st.filters.stock = !st.filters.stock; render(); },
   fmenu: () => { st.menu = !st.menu; render(); },
@@ -363,22 +456,21 @@ const ACTIONS = {
   takedate: (b) => { st.needBy = b.dataset.d; render(); },
   cleardl: () => { st.mode = 'cheapest'; render(); },
   retry: () => fetchAll(true),
-  xlsx: () => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows()), 'Order'); XLSX.writeFile(wb, `partscout-${(st.name || 'bom').replace(/\.\w+$/, '')}.xlsx`); },
+  xlsx: () => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows()), 'Order'); XLSX.writeFile(wb, `partscout-${(st.name || 'bom').replace(/\.\w+$/, '')}.xlsx`); toast('Excel exported'); },
   print: () => window.print(),
   save: async () => {
     try {
       const { id } = await api('/api/boms', { method: 'POST', body: JSON.stringify({ id: st.bomId, name: st.name, lines: st.lines, picks: { ...st.picks, _settings: { boards: st.boards, needBy: st.needBy, mode: st.mode } } }) });
-      st.bomId = id; history.replaceState(null, '', '?bom=' + id); st.saved = location.href; navigator.clipboard?.writeText(location.href).catch(() => {}); render();
-    } catch (e) { st.err = 'Could not save: ' + e.message; render(); }
+      st.bomId = id; history.replaceState(null, '', '?bom=' + id); st.saved = location.href; navigator.clipboard?.writeText(location.href).catch(() => {}); toast('Saved · link copied'); await loadRecent(); render();
+    } catch (e) { toast('Could not save: ' + e.message); }
   },
 };
-document.addEventListener('click', (e) => { const b = e.target.closest('[data-cart]'); if (b) cartCsv(b.dataset.cart); });
-$('#home').onclick = () => { if (st.view !== 'upload' && st.lines.length && !confirm('Start over with a new BOM?')) return; history.replaceState(null, '', '/'); Object.assign(st, { lines: [], quotes: {}, picks: {}, saved: null, err: '', deep: {} }); go('upload'); };
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-cart]'); if (b) cartCsv(b.dataset.cart); if (st.menu && !e.target.closest('.menu,[data-a="fmenu"]')) { st.menu = false; render(); } });
 $('#file').onchange = (e) => { e.target.files[0] && readFile(e.target.files[0]); e.target.value = ''; };
 
 // ---------- flows ----------
 async function readFile(f) {
-  st.err = ''; st.name = f.name;
+  st.err = ''; st.name = f.name; st.bomId = null; st.saved = null; st.drawer = null; history.replaceState(null, '', '/');
   if (!/\.(xlsx|xls|csv)$/i.test(f.name)) { st.err = `That’s a ${(f.name.split('.').pop() || 'file').toUpperCase()}.|Export the BOM as .xlsx or .csv from KiCad, Altium or Excel.`; return go('upload'); }
   st.readSteps = [['Opening file', false]]; st.readPct = 15; go('reading');
   const step = async (t, pct) => { st.readSteps.forEach((s) => (s[1] = true)); st.readSteps.push([t, false]); st.readPct = pct; render(); await new Promise((r) => setTimeout(r, 250)); };
@@ -397,7 +489,7 @@ async function readFile(f) {
 }
 
 async function fetchAll(refresh = false) {
-  st.fetching = true; st.cancel = false; st.progress = {}; if (!refresh) st.quotes = {}; go('compare');
+  st.fetching = true; st.cancel = false; st.progress = {}; if (!refresh) st.quotes = {}; go('bom');
   const q = [...st.lines.keys()];
   const work = async () => { for (let i; !st.cancel && (i = q.shift()) !== undefined;) {
     const l = st.lines[i];
