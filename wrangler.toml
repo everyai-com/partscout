@@ -15,3 +15,15 @@ database_id = "da2c5fa3-554c-4f2a-939e-9b2fceae2bd1"
 USD_INR = "84.5"
 # Secrets (wrangler secret put): TINYFISH_API_KEY, DIGIKEY_CLIENT_ID, DIGIKEY_CLIENT_SECRET,
 # MOUSER_API_KEY, ELEMENT14_API_KEY, NEXAR_CLIENT_ID, NEXAR_CLIENT_SECRET
+
+# Vendor keys shared through the account's Secrets Store (default_secrets_store).
+# Worker secrets of the same name (MOUSER_API_KEY, ELEMENT14_API_KEY) take precedence if set.
+[[secrets_store_secrets]]
+binding = "MOUSER_KEY_STORE"
+store_id = "5bea998e3a9045869566048f86f3e9f1"
+secret_name = "partscout_mouser_api_key"
+
+[[secrets_store_secrets]]
+binding = "ELEMENT14_KEY_STORE"
+store_id = "5bea998e3a9045869566048f86f3e9f1"
+secret_name = "partscout_element14_api_key"

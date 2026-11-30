@@ -5,7 +5,7 @@ export const VENDORS = {
   lcsc:      { name: 'LCSC',          origin: 'import', currency: 'USD', shipDays: [6, 10], ship: { cost: 20, freeOver: null } },
   digikey:   { name: 'DigiKey',       origin: 'import', currency: 'USD', shipDays: [3, 5],  ship: { cost: 20, freeOver: 100 } },
   mouser:    { name: 'Mouser',        origin: 'import', currency: 'USD', shipDays: [4, 6],  ship: { cost: 20, freeOver: 100 } },
-  element14: { name: 'element14 IN',  origin: 'india',  currency: 'INR', shipDays: [2, 5],  ship: { cost: 150, freeOver: 1000 } },
+  element14: { name: 'element14 IN',  origin: 'india',  currency: 'INR', shipDays: [4, 7],  ship: { cost: 150, freeOver: 1000 } },
   evelta:    { name: 'Evelta',        origin: 'india',  currency: 'INR', shipDays: [2, 5],  ship: { cost: 99, freeOver: 1500 } },
   octopart:  { name: 'Octopart',      origin: 'import', currency: 'USD', shipDays: [5, 8],  ship: { cost: 25, freeOver: 150 } },
   robu:      { name: 'Robu',          origin: 'india',  currency: 'INR', shipDays: [3, 6],  ship: { cost: 99, freeOver: 999 } },
@@ -168,10 +168,13 @@ async function element14(mpn, env) {
     'resultsSettings.numberOfResults': '3', 'resultsSettings.responseGroup': 'large', 'callInfo.responseDataFormat': 'json', 'callInfo.apiKey': env.ELEMENT14_API_KEY }).toString();
   const r = await fetch(u);
   if (!r.ok) throw new Error(`element14 ${r.status}`);
-  const prods = (await r.json()).manufacturerPartNumberSearchReturn?.products || [];
-  return prods.map((p) => ({
+  const j = await r.json();
+  if (j.Fault || j.error) throw new Error(`element14: ${JSON.stringify(j.Fault || j.error).slice(0, 120)}`);
+  const prods = (j.manufacturerPartNumberSearchReturn?.products || []).filter((p) => norm(p.translatedManufacturerPartNumber) === norm(mpn));
+  // INR, ex-GST; element14 India imports from its SG/UK stock, so only GST is added. leastLeadTime applies when out of stock.
+  return prods.filter((p) => p.prices?.length).slice(0, 3).map((p) => ({
     vendor: 'element14', mpn: p.translatedManufacturerPartNumber, manufacturer: p.vendorName || p.brandName, description: p.displayName, sku: p.sku,
-    url: `https://in.element14.com/${p.sku}`, stock: p.stock?.level ?? 0, moq: p.translatedMinimumOrderQuality || 1, mult: p.orderMultiples || 1,
+    url: `https://in.element14.com/search?st=${encodeURIComponent(p.sku)}`, stock: p.stock?.level ?? 0, moq: p.translatedMinimumOrderQuality || 1, mult: p.orderMultiples || 1,
     leadDays: p.stock?.leastLeadTime || null, currency: 'INR', origin: 'india', gstIncluded: false,
     priceBreaks: (p.prices || []).map((b) => ({ qty: b.from, price: b.cost })),
   }));
