@@ -1,0 +1,179 @@
+// Vendor adapters. Each returns { vendor, status: 'ok'|'none'|'needs_key'|'error', offers: [], note }
+// Offer: { vendor, mpn, manufacturer, description, sku, url, stock, moq, mult, leadDays, currency, priceBreaks:[{qty,price}], gstIncluded, origin }
+
+export const VENDORS = {
+  lcsc:      { name: 'LCSC',          origin: 'import', currency: 'USD', shipDays: [6, 10], ship: { cost: 20, freeOver: null } },
+  digikey:   { name: 'DigiKey',       origin: 'import', currency: 'USD', shipDays: [3, 5],  ship: { cost: 20, freeOver: 100 } },
+  mouser:    { name: 'Mouser',        origin: 'import', currency: 'USD', shipDays: [4, 6],  ship: { cost: 20, freeOver: 100 } },
+  element14: { name: 'element14 IN',  origin: 'india',  currency: 'INR', shipDays: [2, 5],  ship: { cost: 150, freeOver: 1000 } },
+  evelta:    { name: 'Evelta',        origin: 'india',  currency: 'INR', shipDays: [2, 5],  ship: { cost: 99, freeOver: 1500 } },
+  robu:      { name: 'Robu',          origin: 'india',  currency: 'INR', shipDays: [3, 6],  ship: { cost: 99, freeOver: 999 } },
+};
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36';
+export const norm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const num = (s) => { const n = parseFloat(String(s ?? '').replace(/[^0-9.]/g, '')); return Number.isFinite(n) ? n : null; };
+
+// ---------- LCSC (public endpoints: jlcsearch for lookup, LCSC detail for live price/stock) ----------
+async function lcscLookup(mpn) {
+  // JLCPCB parts search covers the LCSC catalogue; jlcsearch is the fallback.
+  try {
+    const r = await fetch('https://jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'user-agent': UA },
+      body: JSON.stringify({ keyword: mpn, currentPage: 1, pageSize: 10 }),
+    });
+    const list = (await r.json())?.data?.componentPageInfo?.list || [];
+    if (list.length) return list.map((c) => ({ lcsc: String(c.componentCode).replace(/^C/, ''), mfr: c.componentModelEn, description: c.describe || c.componentSpecificationEn || '', stock: c.stockCount, price: '' }));
+  } catch { /* fall through */ }
+  const r = await fetch(`https://jlcsearch.tscircuit.com/components/list.json?search=${encodeURIComponent(mpn)}`);
+  return r.ok ? (await r.json()).components || [] : [];
+}
+
+async function lcsc(mpn) {
+  const components = await lcscLookup(mpn);
+  const want = norm(mpn);
+  const hits = components.filter((c) => norm(c.mfr) === want).concat(components.filter((c) => norm(c.mfr) !== want && norm(c.mfr).startsWith(want))).slice(0, 2);
+  const offers = [];
+  for (const c of hits) {
+    const code = `C${c.lcsc}`;
+    let o = {
+      vendor: 'lcsc', mpn: c.mfr, manufacturer: '', description: c.description, sku: code,
+      url: `https://www.lcsc.com/product-detail/${code}.html`, stock: c.stock, moq: 1, mult: 1, leadDays: null,
+      currency: 'USD', origin: 'import', gstIncluded: false,
+      priceBreaks: String(c.price || '').split(',').map((p) => { const [q, v] = p.split(':'); return { qty: parseInt(q), price: num(v) }; }).filter((b) => b.price),
+    };
+    try {
+      const d = await fetch(`https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=${code}`, { headers: { 'user-agent': UA } });
+      const j = d.ok ? await d.json() : null;
+      const p = j?.result;
+      if (p?.productPriceList?.length) {
+        o = { ...o, manufacturer: p.brandNameEn || '', stock: p.stockNumber ?? o.stock, moq: p.minBuyNumber || 1, mult: p.minBuyNumber || 1,
+          priceBreaks: p.productPriceList.map((b) => ({ qty: b.ladder, price: b.usdPrice })) };
+      }
+    } catch { /* keep jlcsearch data */ }
+    offers.push(o);
+  }
+  return offers;
+}
+
+// ---------- TinyFish fetch (for Indian stores without APIs) ----------
+async function tinyFetch(env, url) {
+  if (!env.TINYFISH_API_KEY) throw Object.assign(new Error('TINYFISH_API_KEY not set'), { needsKey: true });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const r = await fetch('https://api.fetch.tinyfish.ai', {
+      method: 'POST', headers: { 'X-API-Key': env.TINYFISH_API_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ urls: [url] }),
+    });
+    const j = await r.json().catch(() => ({}));
+    const err = j.errors?.[0]?.error || (!r.ok ? `HTTP ${r.status}` : null);
+    if (String(err).includes('RATE_LIMIT') || r.status === 429) { await new Promise((s) => setTimeout(s, 1500 * (attempt + 1))); continue; }
+    if (err && !j.results?.length) throw new Error(`tinyfish: ${err}`);
+    return j.results?.[0]?.text || '';
+  }
+  throw new Error('tinyfish: rate limited');
+}
+
+const SKIP_WORDS = /\b(board|module|kit|breakout|shield|adapter)\b/i;
+function relevant(title, mpn) {
+  return norm(title).includes(norm(mpn)) && !(SKIP_WORDS.test(title) && !SKIP_WORDS.test(mpn));
+}
+
+export function parseEvelta(text, mpn) {
+  const out = [];
+  const re = /SKU:\s*(\S+)\s+(.+?)\s+(?:\d+\s+reviews?\s+)?(?:MSRP[\s\S]*?)?Now\s+₹\s*([\d,]+(?:\.\d+)?)\s+ex\.\s*GST([\s\S]*?)(?=Quick view|SKU:|$)/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const [, sku, title, price, tail] = m;
+    if (!relevant(title, mpn)) continue;
+    const days = tail.match(/Delivered in (\d+)\s*-\s*(\d+)\s*Days/i);
+    const oos = /out of stock|sold out/i.test(tail);
+    out.push({ vendor: 'evelta', mpn, manufacturer: '', description: title.trim(), sku, url: `https://evelta.com/search.php?search_query=${encodeURIComponent(sku)}`,
+      stock: oos ? 0 : null, moq: 1, mult: 1, leadDays: days ? +days[2] : null, currency: 'INR', origin: 'india', gstIncluded: false,
+      priceBreaks: [{ qty: 1, price: num(price) }] });
+  }
+  return out.slice(0, 3);
+}
+
+export function parseRobu(text, mpn) {
+  const lines = text.split('\n').map((l) => l.trim());
+  const out = [];
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i].startsWith('SKU:')) continue;
+    const title = lines[i - 1];
+    const before = lines.slice(Math.max(0, i - 3), i - 1).join(' ');
+    const priceLine = lines.slice(i + 1, i + 4).find((l) => l.startsWith('₹'));
+    if (!priceLine || !relevant(title, mpn)) continue;
+    const incl = lines.slice(i + 1, i + 5).some((l) => /Incl\. GST/i.test(l));
+    out.push({ vendor: 'robu', mpn, manufacturer: '', description: title, sku: lines[i].slice(4).trim(),
+      url: `https://robu.in/?s=${encodeURIComponent(mpn)}&post_type=product`, stock: /out of stock/i.test(before) ? 0 : null,
+      moq: 1, mult: 1, leadDays: null, currency: 'INR', origin: 'india', gstIncluded: incl,
+      priceBreaks: [{ qty: 1, price: num(priceLine) }] });
+  }
+  return out.slice(0, 3);
+}
+
+const evelta = async (mpn, env) => parseEvelta(await tinyFetch(env, `https://www.evelta.com/search.php?search_query=${encodeURIComponent(mpn)}`), mpn);
+const robu = async (mpn, env) => parseRobu(await tinyFetch(env, `https://robu.in/?s=${encodeURIComponent(mpn)}&post_type=product`), mpn);
+
+// ---------- Official APIs (enabled when keys are set) ----------
+function needKey(...names) { return (env) => names.every((n) => env[n]); }
+
+async function digikey(mpn, env) {
+  const tok = await fetch('https://api.digikey.com/v1/oauth2/token', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: env.DIGIKEY_CLIENT_ID, client_secret: env.DIGIKEY_CLIENT_SECRET, grant_type: 'client_credentials' }),
+  }).then((r) => r.json());
+  const r = await fetch('https://api.digikey.com/products/v4/search/keyword', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${tok.access_token}`, 'X-DIGIKEY-Client-Id': env.DIGIKEY_CLIENT_ID, 'X-DIGIKEY-Locale-Site': 'IN', 'X-DIGIKEY-Locale-Currency': 'USD', 'content-type': 'application/json' },
+    body: JSON.stringify({ Keywords: mpn, Limit: 5 }),
+  });
+  if (!r.ok) throw new Error(`digikey ${r.status}`);
+  const j = await r.json();
+  const prods = [...(j.ExactMatches || []), ...(j.Products || [])].filter((p) => norm(p.ManufacturerProductNumber) === norm(mpn));
+  return prods.slice(0, 2).flatMap((p) => (p.ProductVariations || []).slice(0, 2).map((v) => ({
+    vendor: 'digikey', mpn: p.ManufacturerProductNumber, manufacturer: p.Manufacturer?.Name || '', description: p.Description?.ProductDescription || '',
+    sku: v.DigiKeyProductNumber, url: p.ProductUrl, stock: v.QuantityAvailableforPackageType ?? p.QuantityAvailable, moq: v.MinimumOrderQuantity || 1, mult: 1,
+    leadDays: p.ManufacturerLeadWeeks ? num(p.ManufacturerLeadWeeks) * 7 : null, currency: 'USD', origin: 'import', gstIncluded: false,
+    priceBreaks: (v.StandardPricing || []).map((b) => ({ qty: b.BreakQuantity, price: b.UnitPrice })), note: v.PackageType?.Name,
+  })));
+}
+
+async function mouser(mpn, env) {
+  const r = await fetch(`https://api.mouser.com/api/v1/search/partnumber?apiKey=${env.MOUSER_API_KEY}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ SearchByPartRequest: { mouserPartNumber: mpn, partSearchOptions: 'Exact' } }),
+  });
+  if (!r.ok) throw new Error(`mouser ${r.status}`);
+  const parts = (await r.json()).SearchResults?.Parts || [];
+  return parts.slice(0, 2).map((p) => ({
+    vendor: 'mouser', mpn: p.ManufacturerPartNumber, manufacturer: p.Manufacturer, description: p.Description, sku: p.MouserPartNumber,
+    url: p.ProductDetailUrl, stock: num(p.AvailabilityInStock) ?? 0, moq: num(p.Min) || 1, mult: num(p.Mult) || 1,
+    leadDays: num(p.LeadTime), currency: 'USD', origin: 'import', gstIncluded: false,
+    priceBreaks: (p.PriceBreaks || []).map((b) => ({ qty: b.Quantity, price: num(b.Price) })),
+  }));
+}
+
+async function element14(mpn, env) {
+  const u = new URL('https://api.element14.com/catalog/products');
+  u.search = new URLSearchParams({ term: `manuPartNum:${mpn}`, 'storeInfo.id': 'in.element14.com', 'resultsSettings.offset': '0',
+    'resultsSettings.numberOfResults': '3', 'resultsSettings.responseGroup': 'large', 'callInfo.responseDataFormat': 'json', 'callInfo.apiKey': env.ELEMENT14_API_KEY }).toString();
+  const r = await fetch(u);
+  if (!r.ok) throw new Error(`element14 ${r.status}`);
+  const prods = (await r.json()).manufacturerPartNumberSearchReturn?.products || [];
+  return prods.map((p) => ({
+    vendor: 'element14', mpn: p.translatedManufacturerPartNumber, manufacturer: p.vendorName || p.brandName, description: p.displayName, sku: p.sku,
+    url: `https://in.element14.com/${p.sku}`, stock: p.stock?.level ?? 0, moq: p.translatedMinimumOrderQuality || 1, mult: p.orderMultiples || 1,
+    leadDays: p.stock?.leastLeadTime || null, currency: 'INR', origin: 'india', gstIncluded: false,
+    priceBreaks: (p.prices || []).map((b) => ({ qty: b.from, price: b.cost })),
+  }));
+}
+
+export const ADAPTERS = {
+  lcsc: { run: lcsc, ready: () => true },
+  digikey: { run: digikey, ready: needKey('DIGIKEY_CLIENT_ID', 'DIGIKEY_CLIENT_SECRET'), keys: 'DIGIKEY_CLIENT_ID, DIGIKEY_CLIENT_SECRET' },
+  mouser: { run: mouser, ready: needKey('MOUSER_API_KEY'), keys: 'MOUSER_API_KEY' },
+  element14: { run: element14, ready: needKey('ELEMENT14_API_KEY'), keys: 'ELEMENT14_API_KEY' },
+  evelta: { run: evelta, ready: needKey('TINYFISH_API_KEY'), keys: 'TINYFISH_API_KEY' },
+  robu: { run: robu, ready: needKey('TINYFISH_API_KEY'), keys: 'TINYFISH_API_KEY' },
+};

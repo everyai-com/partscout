@@ -1,0 +1,17 @@
+name = "partscout"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+account_id = "a54b12fe3ef06df16ff0041d79c18fc0"
+
+[assets]
+directory = "public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "partscout"
+database_id = "REPLACE_ME"
+
+[vars]
+USD_INR = "84.5"
+# Secrets (wrangler secret put): TINYFISH_API_KEY, DIGIKEY_CLIENT_ID, DIGIKEY_CLIENT_SECRET,
+# MOUSER_API_KEY, ELEMENT14_API_KEY, NEXAR_CLIENT_ID, NEXAR_CLIENT_SECRET

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PartScout — BOM sourcing</title>
+<link rel="stylesheet" href="/style.css">
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head><body>
+<header><h1>PartScout</h1><span class="muted">Upload a BOM, compare vendors on landed cost and lead time, pick per line.</span></header>
+
+<section id="step-upload" class="card">
+  <h2>1. BOM</h2>
+  <div class="row">
+    <input type="file" id="file" accept=".xlsx,.xls,.csv">
+    <button id="sample" class="ghost">Load sample 15-line BOM</button>
+    <label>Boards <input type="number" id="builds" value="10" min="1" style="width:6em"></label>
+  </div>
+  <div id="vendor-status" class="muted small"></div>
+</section>
+
+<section id="step-map" class="card hidden">
+  <h2>2. Columns <span class="muted small">(auto-detected — check and fix)</span></h2>
+  <div id="mapping" class="row wrap"></div>
+  <div id="preview"></div>
+  <div class="row"><button id="fetch">Fetch offers</button><span id="progress" class="muted"></span></div>
+</section>
+
+<section id="step-results" class="card hidden">
+  <h2>3. Compare &amp; pick</h2>
+  <div class="row wrap controls">
+    <label>Optimise <select id="mode"><option value="cheapest">Cheapest landed</option><option value="fastest">Fastest</option><option value="deadline">Cheapest within deadline</option></select></label>
+    <label>Deadline (days) <input type="number" id="deadline" value="7" min="1" style="width:5em"></label>
+    <label><input type="checkbox" id="f-stock"> In stock only</label>
+    <label>Max lead (days) <input type="number" id="f-lead" placeholder="any" style="width:5em"></label>
+    <label>Max unit ₹ <input type="number" id="f-cost" placeholder="any" style="width:6em"></label>
+    <label>Vendors <span id="f-vendors"></span></label>
+    <button id="autopick" class="ghost">Re-pick all</button>
+  </div>
+  <table id="results"><thead><tr><th></th><th>MPN</th><th>Need</th><th>Pick</th><th>Unit ₹</th><th>Landed ₹</th><th>Days</th><th>Offers</th></tr></thead><tbody></tbody></table>
+  <h3>Order summary</h3>
+  <div id="summary"></div>
+  <div class="row"><button id="export-xlsx">Export Excel</button><button id="export-csv" class="ghost">Export CSV</button><button id="save" class="ghost">Save &amp; share link</button><span id="saved" class="muted"></span></div>
+  <p class="muted small">Landed = goods + tax. Imports: BCD 10% + SWS 10% of BCD + IGST 18%. Indian stores: GST 18% unless the price includes it. Shipping is per vendor order (in summary). USD→INR at <span id="fx"></span>. Prices cached 24h.</p>
+</section>
+<script type="module" src="/app.js"></script>
+</body></html>
