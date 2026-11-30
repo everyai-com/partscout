@@ -171,6 +171,8 @@ async function element14(mpn, env) {
 }
 
 // ---------- Octopart search page (plain TinyFish fetch): per-distributor stock + USD price breaks ----------
+// Franchised distributors only; brokers/marketplaces on Octopart are skipped.
+const AUTHORISED = /^(Digi-?Key|Mouser|Arrow|Avnet|Newark|Farnell|element14|Future Electronics|Verical|TTI|RS|Allied|TME|Rutronik|Schukat|LCSC|Chip One Stop|Sager|Master Electronics|Heilind|Bisco|Onlinecomponents|Rochester)/i;
 const CUR = /^(USD|EUR|GBP|INR|CNY|JPY|CAD|AUD)$/;
 const isNum = (l) => /^[\d,]+(\.\d+)?$/.test(l);
 export function parseOctopart(text, mpn) {
@@ -185,6 +187,7 @@ export function parseOctopart(text, mpn) {
     const qtys = []; let j = i + 1;
     while (j < L.length && isNum(L[j])) qtys.push(num(L[j++]));
     while (j < L.length && !['Show All', 'Specification', 'Descriptions'].includes(L[j])) {
+      if (/^[<>]?\d+[mhdw]$/.test(L[j])) { j++; continue; }
       const name = L[j++];
       if (/^\d$/.test(L[j])) j++;
       const sku = L[j++]; const nums = []; let pkg = '';
@@ -200,7 +203,7 @@ export function parseOctopart(text, mpn) {
         priceBreaks: prices.map((p, k) => ({ qty: cols[k] || 1, price: p })) });
     }
   }
-  return out.filter((o) => o.currency === 'USD' || o.currency === 'INR').slice(0, 8);
+  return out.filter((o) => (o.currency === 'USD' || o.currency === 'INR') && AUTHORISED.test(o.distributor)).slice(0, 8);
 }
 const octopart = async (mpn, env) => parseOctopart(await tinyFetch(env, `https://octopart.com/search?q=${encodeURIComponent(mpn)}`), mpn);
 

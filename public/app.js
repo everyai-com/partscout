@@ -86,12 +86,30 @@ function offersFor(i) {
 }
 function pickedRow(i) {
   const rows = offersFor(i);
-  if (st.picks[i] && rows.find((r) => r.key === st.picks[i])) return rows.find((r) => r.key === st.picks[i]);
-  const b = pickBest(rows, st.mode, +$('#deadline').value);
-  return b;
+  if (st.picks[i]) { const m = rows.find((r) => r.key === st.picks[i]); if (m) return m; }
+  return st.auto?.[i] ?? pickBest(rows, st.mode, +$('#deadline').value);
 }
-
+// Auto-pick across the whole BOM: per-order shipping makes many small vendors expensive,
+// so after a per-line pass, re-pick each line counting shipping only when its vendor isn't already used.
+const groupOf = (o) => o.distributor ? `octopart|${o.distributor}` : o.vendor;
+function computeAuto() {
+  const dl = +$('#deadline').value; const auto = {};
+  const cands = st.lines.map((l, i) => (st.quotes[l.mpn] ? offersFor(i).filter((r) => r.cost) : []));
+  cands.forEach((rows, i) => { auto[i] = pickBest(rows, st.mode, dl); });
+  if (st.mode === 'fastest') return auto;
+  for (let pass = 0; pass < 3; pass++) {
+    cands.forEach((rows, i) => {
+      if (!rows.length) return;
+      Object.entries(auto).forEach(([k, r]) => { if (+k === i) return; const m = (st.picks[k] && cands[k].find((x) => x.key === st.picks[k])) || r; if (m) used.add(groupOf(m.o)); });
+      const ok = st.mode === 'deadline' && rows.some((r) => (r.cost.days ?? 999) <= dl) ? rows.filter((r) => (r.cost.days ?? 999) <= dl) : rows;
+      const score = (r) => r.cost.total + (used.has(groupOf(r.o)) ? 0 : shippingFor(st.vendors[r.o.vendor], r.cost.base, st.usdInr)) + (r.cost.inStock === false ? 1e9 : 0);
+      auto[i] = [...ok].sort((a, b) => score(a) - score(b))[0];
+    });
+  }
+  return auto;
+}
 function render() {
+  st.auto = computeAuto();
   const tb = $('#results tbody'); let h = '';
   st.lines.forEach((l, i) => {
     const q = st.quotes[l.mpn]; const p = q ? pickedRow(i) : null; const rows = q ? offersFor(i) : [];
