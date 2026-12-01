@@ -154,6 +154,9 @@ const ICON = {
   settings: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/></svg>',
   upload: '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 13V3M6 7l4-4 4 4M3 13v2.5A1.5 1.5 0 004.5 17h11a1.5 1.5 0 001.5-1.5V13"/></svg>',
 };
+const GH = 'https://github.com/everyai-com/partscout';
+const GH_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>';
+const ghLink = (cls = '') => `<a class="gh ${cls}" href="${GH}" target="_blank" rel="noopener">${GH_ICON}<span>Open source · Contribute</span></a>`;
 const toast = (t) => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove('on'), 2200); };
 
 // ---------- render ----------
@@ -172,7 +175,7 @@ function renderNav() {
     .map(([k, t, c]) => `<a class="${on(k)}" data-a="nav" data-v="${k === 'boms' ? (hasBom ? 'bom' : 'boms') : k}">${ICON[k]}${t}<span class="ct">${c}</span></a>`).join('');
   $('#recent').innerHTML = (st.recent || []).slice(0, 12).map((b) => `<a class="${b.id === st.bomId ? 'on' : ''}" data-a="openbom" data-id="${b.id}">${esc(b.name || 'Untitled BOM')}</a>`).join('') || '<span class="faint" style="padding:4px 8px;font-size:12px">No saved BOMs yet</span>';
   const live = Object.values(st.vendors).filter((v) => v.enabled).length;
-  $('#sbfoot').innerHTML = `<span style="display:flex;align-items:center;gap:6px"><span class="dot g"></span>${live} vendors live</span><span>USD→INR ${st.usdInr} <span class="faint">· ${st.fxSource.startsWith('live') ? 'live' : 'fixed'}</span></span>`;
+  $('#sbfoot').innerHTML = `<span style="display:flex;align-items:center;gap:6px"><span class="dot g"></span>${live} vendors live</span><span>USD→INR ${st.usdInr} <span class="faint">· ${st.fxSource.startsWith('live') ? 'live' : 'fixed'}</span></span>${ghLink()}`;
 }
 function go(view) { st.view = view; st.menu = false; $('#sb').classList.remove('on'); render(); window.scrollTo(0, 0); }
 
@@ -181,11 +184,12 @@ const steps = (n) => `<div class="steps">${['Upload', 'Map columns', 'Review pic
 const VIEWS = {
   boms() {
     const list = st.recent || [];
-    const body = list.length ? `<div class="ph"><div><h1>BOMs</h1><div class="sub">Saved bills of materials. Prices refresh when you open one.</div></div><div class="right">${btn('New BOM', 'primary', 'data-a="newbom"')}</div></div>
+    const body = list.length ? `<div class="ph"><div><h1>BOMs</h1><div class="sub">Saved bills of materials. Prices refresh when you open one.</div></div><div class="right">${ghLink('pillgh')}${btn('New BOM', 'primary', 'data-a="newbom"')}</div></div>
       <div class="card list"><div class="row h" style="grid-template-columns:1fr 160px 120px"><span>Name</span><span>Saved</span><span></span></div>
       ${list.map((b) => `<div class="row" style="grid-template-columns:1fr 160px 120px;cursor:pointer" data-a="openbom" data-id="${b.id}"><span class="vend">${ICON.boms}${esc(b.name || 'Untitled BOM')}</span><span class="muted">${new Date(b.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span><span class="r" style="text-align:right">${btn('Open', 'sm')}</span></div>`).join('')}</div>`
       : `<div class="card empty" style="margin-top:40px"><div class="ic">${ICON.upload}</div><h2>Source your first BOM</h2><p>Upload an Excel or CSV bill of materials. PartScout finds every part across DigiKey, Mouser, LCSC, element14, Robu, Evelta and Octopart distributors, then picks a vendor per line by landed cost and arrival date.</p>
-        <div style="display:flex;gap:8px;justify-content:center">${btn('Upload BOM', 'primary', 'data-a="newbom"')}${btn('Try the sample BOM', '', 'data-a="sample"')}</div></div>`;
+        <div style="display:flex;gap:8px;justify-content:center">${btn('Upload BOM', 'primary', 'data-a="newbom"')}${btn('Try the sample BOM', '', 'data-a="sample"')}</div>
+        <div style="margin-top:22px">${ghLink('pillgh')}</div><p class="faint" style="margin:8px auto 0;font-size:12px">MIT licensed. Self-host it with your own vendor keys, or add a distributor.</p></div>`;
     return { body, crumbs: [['BOMs']], actions: '' };
   },
   upload() {
@@ -197,7 +201,7 @@ const VIEWS = {
         <div class="form"><div class="field"><label>Boards to build</label><input class="input" type="number" min="1" id="boards" value="${st.boards}"></div>
         <div class="field"><label>Need by</label><input class="input" type="date" id="needby" value="${st.needBy}"></div>
         <div class="field"><label>Optimise for</label><select class="input" id="goal">${MODES.map(([k, t]) => `<option value="${k}" ${st.mode === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
-        <div class="hint"><span>✓ Auto-detects MPN, qty, refdes</span><span>✓ Landed cost with GST + customs</span><span>✓ 7 vendor sources</span></div></div>`,
+        <div class="hint"><span>✓ Auto-detects MPN, qty, refdes</span><span>✓ Landed cost with GST + customs</span><span>✓ 7 vendor sources</span><span>${ghLink()}</span></div></div>`,
       bind() {
         const d = $('#drop');
         d.onclick = (e) => { if (!e.target.closest('button')) $('#file').click(); };

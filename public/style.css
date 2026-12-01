@@ -146,3 +146,6 @@ table.dt{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
 }
 .sec h4 .pill{text-transform:none;letter-spacing:0}
 .toast{pointer-events:none}@media (max-width:800px){.toast{bottom:72px}main#view{padding-bottom:90px}}
+.gh{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;font-weight:500}.gh:hover{color:var(--text);text-decoration:none}
+.sb-foot .gh{margin-top:4px}
+.gh.pillgh{height:30px;padding:0 12px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--text-2);box-shadow:var(--shadow)}.gh.pillgh:hover{border-color:var(--border-2)}
