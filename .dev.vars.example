@@ -1,0 +1,19 @@
+# Copy to .dev.vars for `wrangler dev`. Never commit .dev.vars.
+# In production set these with `wrangler secret put NAME` (or bind them from a Cloudflare Secrets Store).
+# Every key is optional: a vendor without its key is simply skipped. LCSC needs no key.
+
+# TinyFish (https://tinyfish.ai): Evelta, Robu, Octopart distributor pages and deep search
+TINYFISH_API_KEY=
+
+# DigiKey Product Information v4 (https://developer.digikey.com), client-credentials app
+DIGIKEY_CLIENT_ID=
+DIGIKEY_CLIENT_SECRET=
+
+# Mouser Search API (https://www.mouser.com/api-hub/)
+MOUSER_API_KEY=
+
+# element14 / Farnell / Newark Product Search API (https://partner.element14.com)
+ELEMENT14_API_KEY=
+
+# Optional: fixed USD→INR fallback when the live FX feed is unreachable
+USD_INR=84.5
