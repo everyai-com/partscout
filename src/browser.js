@@ -5,7 +5,7 @@ import { parseRobu, parseOctopart, norm } from './vendors.js';
 
 export const BROWSER_SITES = {
   robu: { url: (m) => `https://robu.in/?s=${encodeURIComponent(m)}&post_type=product`, parse: parseRobu },
-  octopart: { url: (m) => `https://octopart.com/search?q=${encodeURIComponent(m)}`, parse: parseOctopart },
+  // Octopart serves headless Chrome an empty bot-check page, so it is not attempted.
 };
 
 export async function browserDeep(env, mpn) {
