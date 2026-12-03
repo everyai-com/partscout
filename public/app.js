@@ -172,7 +172,7 @@ addEventListener('visibilitychange', () => document.visibilityState === 'hidden'
   let buf = [], seq = 0, bytes = 0;
   const flush = () => { if (!buf.length || seq >= 400) return; const body = JSON.stringify(buf); buf = []; bytes += body.length;
     fetch(`/api/rec/${SID}/${seq++}`, { method: 'POST', body, keepalive: body.length < 60000, headers: { 'content-type': 'application/json', 'x-ref': document.referrer.slice(0, 80) } }).catch(() => {}); };
-  window.rrweb.record({ emit: (e) => { buf.push(e); if (buf.length >= 200) flush(); }, maskAllInputs: true, maskTextSelector: '[data-private]', blockClass: 'rr-block', sampling: { mousemove: 50, scroll: 150, input: 'last' }, recordCanvas: false, collectFonts: false });
+  window.rrweb.record({ emit: (e) => { buf.push(e); if (buf.length >= 200) flush(); }, maskAllInputs: true, maskTextSelector: '[data-private], .cmdk .res', blockClass: 'rr-block', sampling: { mousemove: 50, scroll: 150, input: 'last' }, recordCanvas: false, collectFonts: false });
   setInterval(flush, 10000); addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush());
 })();
 if (localStorage.ps_recok) document.getElementById('recnote')?.remove();
@@ -186,6 +186,7 @@ function render() {
   $('#actions').innerHTML = v.actions || '';
   $('#crumbs').innerHTML = (v.crumbs || []).map((c, i, a) => `<span class="${i < a.length - 1 ? 'c1' : ''}" ${c[1] ? `data-a="${c[1]}"` : ''}>${esc(c[0])}</span>`).join('<span class="sep">/</span>');
   renderNav(); v.bind?.(); bindCommon(); renderDrawer();
+  document.querySelectorAll('input[name="q"]').forEach((i) => { i.value = st.sq || ''; }); const fq = $('#q'); if (fq) fq.value = st.q || '';
 }
 function renderNav() {
   const hasBom = st.lines.length > 0; const sec = { search: ['search', 'part'], boms: ['boms', 'upload', 'reading', 'map', 'bom'], order: ['order'], vendors: ['vendors'], settings: ['settings'] };
@@ -201,14 +202,14 @@ function go(view) { st.view = view; st.menu = false; $('#sb').classList.remove('
 const steps = (n) => `<div class="steps">${['Upload', 'Map columns', 'Review picks'].map((t, i) => `<div data-n="${i + 1}" class="${i + 1 < n ? 'done' : i + 1 === n ? 'on' : ''}">${t}</div>`).join('')}</div>`;
 
 const lifePill = (l) => (!l ? '' : pill(l, l === 'Active' ? 'g' : l === 'Obsolete' ? 'r' : 'a'));
-const searchBox = (big) => `<form class="psearch ${big ? 'big' : ''}" data-form="search"><svg width="15" height="15" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><input name="q" placeholder="Search a part: MPN or keyword, e.g. ESP32-S3, 10uF 0603" value="${esc(st.sq || '')}" autocomplete="off">${btn('Search', 'primary sm', 'type="submit"')}</form>`;
+const searchBox = (big) => `<form class="psearch ${big ? 'big' : ''}" data-form="search"><svg width="15" height="15" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><input name="q" placeholder="Search a part: MPN or keyword, e.g. ESP32-S3, 10uF 0603" autocomplete="off">${btn('Search', 'primary sm', 'type="submit"')}</form>`;
 
 const VIEWS = {
   search() {
     const r = st.sres; const q = st.sq || '';
     let body = `<div class="ph"><div><h1>Part search</h1><div class="sub">Live from DigiKey, Mouser, element14 and LCSC. Check price, stock and lifecycle before you design a part in.</div></div></div>${searchBox(true)}`;
     if (st.sloading) body += `<div class="card" style="margin-top:14px">${Array.from({ length: 6 }, () => '<div class="srow"><span class="skel" style="width:160px"></span><span class="skel" style="width:280px"></span><span class="skel" style="width:60px"></span></div>').join('')}</div>`;
-    else if (r && !r.length) body += `<div class="card empty" style="margin-top:14px"><h2>No parts found for “${esc(q)}”</h2><p>Try the exact manufacturer part number, or fewer keywords (e.g. “10uF 0603 25V”).</p></div>`;
+    else if (r && !r.length) body += `<div class="card empty" style="margin-top:14px"><h2>No parts found for “<span data-private>${esc(q)}</span>”</h2><p>Try the exact manufacturer part number, or fewer keywords (e.g. “10uF 0603 25V”).</p></div>`;
     else if (r) body += `<div class="card" style="margin-top:14px"><div class="srow h"><span>Part</span><span>Description</span><span>Lifecycle</span><span class="r">Stock</span><span>Found at</span></div>${r.map((p, k) => `<div class="srow" data-a="openpart" data-mpn="${esc(p.mpn)}"><span><b class="mono">${esc(p.mpn)}</b><br><span class="muted" style="font-size:12px">${esc(p.manufacturer)}</span></span><span class="muted ell">${esc(p.description)}</span><span>${lifePill(p.lifecycle) || '<span class="faint">—</span>'}</span><span class="r num">${p.stockTotal ? p.stockTotal.toLocaleString() : '—'}</span><span class="muted" style="font-size:12px">${esc(p.sources.join(', '))}</span></div>`).join('')}</div>`;
     return { crumbs: [['Search']], body };
   },
@@ -318,7 +319,7 @@ const VIEWS = {
     const enabled = vlist.filter((v) => v.enabled);
     const toolbar = `<div class="tb"><div class="seg" id="modes">${MODES.map(([k, t2]) => `<button data-m="${k}" class="${st.mode === k ? 'on' : ''}">${t2}</button>`).join('')}</div>
       ${st.mode === 'deadline' ? `<input class="input" type="date" id="needby2" value="${st.needBy}" style="width:150px;height:28px">` : ''}
-      <span class="grow"></span><input class="filter-search" id="q" placeholder="Filter parts…" value="${esc(st.q || '')}">
+      <span class="grow"></span><input class="filter-search" id="q" placeholder="Filter parts…">
       <button class="chipbtn ${f.stock ? 'on' : ''}" data-a="fstock">In stock</button>
       <span style="position:relative"><button class="chipbtn ${f.off.size ? 'on' : ''}" data-a="fmenu">Vendors${f.off.size ? ` · ${enabled.length - f.off.size}` : ''}</button>${st.menu ? `<div class="card menu" style="right:0">${enabled.map((v) => `<label><input type="checkbox" data-v="${v.id}" ${f.off.has(v.id) ? '' : 'checked'}>${vlogo(null, v.id)}${esc(v.name)}</label>`).join('')}</div>` : ''}</span>
       <label class="chipbtn ${f.maxUnit ? 'on' : ''}">Max ₹/unit <input type="number" id="fmax" placeholder="any" value="${f.maxUnit ?? ''}"></label>
@@ -339,7 +340,7 @@ const VIEWS = {
         <td class="hide-m"><div class="alts">${alts}</div></td></tr>`;
     };
     const table = `<div class="tablewrap"><table class="dt"><thead><tr><th>#</th><th>Part</th><th class="r">Qty</th><th>Vendor</th><th class="hide-m">Why</th><th class="r hide-m">Unit</th><th class="r">Line total</th><th class="hide-m">Arrives</th><th class="r hide-m">Stock</th><th class="hide-m">Alternatives</th></tr></thead>
-      <tbody>${rows.map(tr).join('') || `<tr><td colspan="10"><div class="empty" style="padding:30px"><h2>No parts match “${esc(st.q)}”</h2></div></td></tr>`}</tbody></table></div>`;
+      <tbody>${rows.map(tr).join('') || `<tr><td colspan="10"><div class="empty" style="padding:30px"><h2>No parts match “<span data-private>${esc(st.q)}</span>”</h2></div></td></tr>`}</tbody></table></div>`;
     const allOut = !st.fetching && st.solved.length && st.solved.every((s) => s.pending || !s.row) && st.lines.some((l) => st.quotes[l.mpn]?.results?.some((r) => r.offers.length));
     const body = `<div class="ph"><div><h1>${esc(st.name || 'BOM')}</h1><div class="sub">${st.lines.length} lines · ${(+st.boards).toLocaleString()} boards · need by ${fmtDate(new Date(st.needBy))}</div></div></div>${kpis}${banner}${toolbar}
       ${allOut ? `<div class="card empty"><h2>No offers match these filters</h2><p>Every offer is out of stock, above your max price, or from a vendor you turned off.</p>${btn('Clear filters', 'primary', 'data-a="clearf"')}</div>` : table}
