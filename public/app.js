@@ -202,7 +202,7 @@ function go(view) { st.view = view; st.menu = false; $('#sb').classList.remove('
 const steps = (n) => `<div class="steps">${['Upload', 'Map columns', 'Review picks'].map((t, i) => `<div data-n="${i + 1}" class="${i + 1 < n ? 'done' : i + 1 === n ? 'on' : ''}">${t}</div>`).join('')}</div>`;
 
 const lifePill = (l) => (!l ? '' : pill(l, l === 'Active' ? 'g' : l === 'Obsolete' ? 'r' : 'a'));
-const searchBox = (big) => `<form class="psearch ${big ? 'big' : ''}" data-form="search"><svg width="15" height="15" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><input name="q" placeholder="Search a part: MPN or keyword, e.g. ESP32-S3, 10uF 0603" autocomplete="off">${btn('Search', 'primary sm', 'type="submit"')}</form>`;
+const searchBox = (big) => `<form class="psearch ${big ? 'big' : ''}" data-form="search"><svg width="15" height="15" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><input type="text" name="q" placeholder="Search a part: MPN or keyword, e.g. ESP32-S3, 10uF 0603" autocomplete="off">${btn('Search', 'primary sm', 'type="submit"')}</form>`;
 
 const VIEWS = {
   search() {
@@ -319,7 +319,7 @@ const VIEWS = {
     const enabled = vlist.filter((v) => v.enabled);
     const toolbar = `<div class="tb"><div class="seg" id="modes">${MODES.map(([k, t2]) => `<button data-m="${k}" class="${st.mode === k ? 'on' : ''}">${t2}</button>`).join('')}</div>
       ${st.mode === 'deadline' ? `<input class="input" type="date" id="needby2" value="${st.needBy}" style="width:150px;height:28px">` : ''}
-      <span class="grow"></span><input class="filter-search" id="q" placeholder="Filter parts…">
+      <span class="grow"></span><input type="text" class="filter-search" id="q" placeholder="Filter parts…">
       <button class="chipbtn ${f.stock ? 'on' : ''}" data-a="fstock">In stock</button>
       <span style="position:relative"><button class="chipbtn ${f.off.size ? 'on' : ''}" data-a="fmenu">Vendors${f.off.size ? ` · ${enabled.length - f.off.size}` : ''}</button>${st.menu ? `<div class="card menu" style="right:0">${enabled.map((v) => `<label><input type="checkbox" data-v="${v.id}" ${f.off.has(v.id) ? '' : 'checked'}>${vlogo(null, v.id)}${esc(v.name)}</label>`).join('')}</div>` : ''}</span>
       <label class="chipbtn ${f.maxUnit ? 'on' : ''}">Max ₹/unit <input type="number" id="fmax" placeholder="any" value="${f.maxUnit ?? ''}"></label>
@@ -451,7 +451,7 @@ function cmdItems() {
   return items;
 }
 function openCmdk() {
-  const el = $('#cmdk'); el.classList.add('on'); el.innerHTML = '<div class="box"><input id="cq" placeholder="Search parts, vendors, actions…" autocomplete="off"><div class="res" id="cres"></div></div>';
+  const el = $('#cmdk'); el.classList.add('on'); el.innerHTML = '<div class="box"><input type="text" id="cq" placeholder="Search parts, vendors, actions…" autocomplete="off"><div class="res" id="cres"></div></div>';
   let sel = 0; let list = [];
   const draw = () => {
     const q = $('#cq').value.toLowerCase(); list = cmdItems().filter((x) => !q || x.g === 'Part search' || `${x.t} ${x.m || ''}`.toLowerCase().includes(q)).slice(0, 40); sel = Math.min(sel, Math.max(0, list.length - 1));
