@@ -48,3 +48,8 @@ dataset = "partscout_events"
 # No Workers AI is used anywhere in PartScout.
 [browser]
 binding = "BROWSER"
+
+# Session recordings (rrweb chunks), 30-day lifecycle rule on the bucket.
+[[r2_buckets]]
+binding = "REC"
+bucket_name = "partscout-recordings"

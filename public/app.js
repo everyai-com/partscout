@@ -166,6 +166,16 @@ const ev = (name, detail = '') => beacon({ type: 'event', name, detail: String(d
 beacon({ type: 'start', ref: document.referrer });
 setInterval(() => document.visibilityState === 'visible' && beacon({ type: 'ping', dur: Date.now() - T0 }), 15000);
 addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && beacon({ type: 'ping', dur: Date.now() - T0 }));
+// Session recording (rrweb): all inputs masked, chunks sent to the Worker → R2. Notice shown until dismissed.
+(function startRecording() {
+  if (!window.rrweb) return void addEventListener('load', () => window.rrweb && startRecording(), { once: true });
+  let buf = [], seq = 0, bytes = 0;
+  const flush = () => { if (!buf.length || seq >= 400) return; const body = JSON.stringify(buf); buf = []; bytes += body.length;
+    fetch(`/api/rec/${SID}/${seq++}`, { method: 'POST', body, keepalive: body.length < 60000, headers: { 'content-type': 'application/json', 'x-ref': document.referrer.slice(0, 80) } }).catch(() => {}); };
+  window.rrweb.record({ emit: (e) => { buf.push(e); if (buf.length >= 200) flush(); }, maskAllInputs: true, maskTextSelector: '[data-private]', blockClass: 'rr-block', sampling: { mousemove: 50, scroll: 150, input: 'last' }, recordCanvas: false, collectFonts: false });
+  setInterval(flush, 10000); addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush());
+})();
+if (localStorage.ps_recok) document.getElementById('recnote')?.remove();
 const toast = (t) => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove('on'), 2200); };
 
 // ---------- render ----------
@@ -495,6 +505,7 @@ const norm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 document.addEventListener('submit', (e) => { const f = e.target.closest('[data-form="search"]'); if (f) { e.preventDefault(); runSearch(f.q.value); } });
 
 const ACTIONS = {
+  recok: () => { localStorage.ps_recok = 1; document.getElementById('recnote')?.remove(); },
   openpart: (b) => openPart(b.dataset.mpn),
   addbom: () => {
     const meta = st.pdata?.part || {};
