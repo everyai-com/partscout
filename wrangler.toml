@@ -37,3 +37,8 @@ secret_name = "partscout_digikey_client_id"
 binding = "DIGIKEY_SECRET_STORE"
 store_id = "5bea998e3a9045869566048f86f3e9f1"
 secret_name = "partscout_digikey_client_secret"
+
+# Product events (BOM uploaded, part searched, deep search, export, share). Not Workers AI.
+[[analytics_engine_datasets]]
+binding = "EVENTS"
+dataset = "partscout_events"

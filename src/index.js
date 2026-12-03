@@ -1,4 +1,6 @@
 import { searchParts, partInfo } from './search.js';
+import { collect, track, adminAuth, stats } from './analytics.js';
+import { adminPage } from './admin.js';
 import { ADAPTERS, VENDORS, AGENT_SITES, agentStart, agentPoll, norm, tinyfishOn } from './vendors.js';
 
 const TTL = 24 * 3600 * 1000;
@@ -51,7 +53,7 @@ async function withStoreKeys(env) {
 }
 
 export default {
-  async fetch(req, rawEnv) {
+  async fetch(req, rawEnv, ctx) {
     const env = await withStoreKeys(rawEnv);
     const url = new URL(req.url);
     const p = url.pathname;
@@ -59,12 +61,19 @@ export default {
       if (p === '/api/vendors') {
         return json({ usdInr: await fxRate(env), fxSource: fxSource, deep: tinyfishOn(env), vendors: Object.entries(VENDORS).map(([id, v]) => ({ id, ...v, enabled: ADAPTERS[id].ready(env), keys: ADAPTERS[id].keys || null })) });
       }
+      if (p === '/api/t' && req.method === 'POST') { const body = await req.json().catch(() => ({})); ctx.waitUntil(collect(env, req, body).catch((e) => console.log('collect', e.message))); return new Response(null, { status: 204 }); }
+      if (p === '/admin/stats' || p === '/admin/stats.json') {
+        if (!adminAuth(env, req)) return new Response('Authentication required', { status: 401, headers: { 'www-authenticate': 'Basic realm="PartScout admin"' } });
+        const data = await stats(env, Math.min(90, +url.searchParams.get('days') || 7));
+        return p.endsWith('.json') ? json(data) : new Response(adminPage(data), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+      }
       if (p === '/api/search') {
         const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
         if (q.length < 2) return json({ results: [] });
         const ck = `search:${q.toLowerCase()}`;
         const row = await env.DB.prepare('SELECT json, fetched_at FROM offers_cache WHERE vendor=? AND mpn=?').bind('_search', ck).first();
         if (row && Date.now() - row.fetched_at < 6 * 3600e3) return json(JSON.parse(row.json));
+        ctx.waitUntil(track(env, req, 'part_searched', { detail: q }).catch(() => {}));
         const res = { q, results: await searchParts(q, env) };
         await env.DB.prepare('INSERT OR REPLACE INTO offers_cache (vendor, mpn, fetched_at, json) VALUES (?,?,?,?)').bind('_search', ck, Date.now(), JSON.stringify(res)).run();
         return json(res);
@@ -102,6 +111,7 @@ export default {
           const cap = +env.DEEP_DAILY_CAP || 20;
           const used = (await env.DB.prepare('SELECT COUNT(*) n FROM agent_runs WHERE started_at > ?').bind(Date.now() - 864e5).first()).n;
           if (used >= cap) return json({ status: 'error', note: `Daily deep-search limit reached (${cap}/day). Try tomorrow.` });
+          ctx.waitUntil(track(env, req, 'deep_search', { detail: `${vendor}:${mpn}` }).catch(() => {}));
           const runId = await agentStart(env, vendor, mpn);
           await env.DB.prepare('INSERT OR REPLACE INTO agent_runs VALUES (?,?,?,?,?,?)').bind(vendor, key, runId, Date.now(), 'running', null).run();
           run = { run_id: runId, status: 'running', started_at: Date.now() };
@@ -118,6 +128,7 @@ export default {
       if (p === '/api/boms' && req.method === 'POST') {
         const b = await req.json();
         const id = b.id || crypto.randomUUID().slice(0, 8);
+        ctx.waitUntil(track(env, req, 'share', { detail: `${id} ${(b.lines || []).length} lines` }).catch(() => {}));
         await env.DB.prepare('INSERT OR REPLACE INTO boms (id, name, created_at, lines_json, picks_json) VALUES (?,?,?,?,?)')
           .bind(id, b.name || 'BOM', Date.now(), JSON.stringify(b.lines || []), JSON.stringify(b.picks || {})).run();
         return json({ id });
