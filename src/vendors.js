@@ -58,6 +58,15 @@ async function lcsc(mpn) {
 }
 
 // ---------- TinyFish fetch (for Indian stores without APIs) ----------
+// TinyFish is opt-in: it only runs when a key is set AND TINYFISH_ENABLED=true.
+export const tinyfishOn = (env) => !!env.TINYFISH_API_KEY && String(env.TINYFISH_ENABLED || '').toLowerCase() === 'true';
+
+// Plain HTML → text, so store pages can be parsed without a scraping service.
+export function htmlText(h) {
+  return String(h).replace(/<(script|style|noscript)[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#8377;|&#x20b9;/gi, '₹').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ');
+}
+
 async function tinyFetch(env, url) {
   if (!env.TINYFISH_API_KEY) throw Object.assign(new Error('TINYFISH_API_KEY not set'), { needsKey: true });
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -113,7 +122,12 @@ export function parseRobu(text, mpn) {
   return out.slice(0, 3);
 }
 
-const evelta = async (mpn, env) => parseEvelta(await tinyFetch(env, `https://www.evelta.com/search.php?search_query=${encodeURIComponent(mpn)}`), mpn);
+// Evelta (BigCommerce) serves search results as plain HTML, no scraper needed.
+const evelta = async (mpn) => {
+  const r = await fetch(`https://evelta.com/search.php?search_query=${encodeURIComponent(mpn)}`, { headers: { 'user-agent': UA, accept: 'text/html' } });
+  if (!r.ok) throw new Error(`evelta ${r.status}`);
+  return parseEvelta(htmlText(await r.text()), mpn);
+};
 const robu = async (mpn, env) => parseRobu(await tinyFetch(env, `https://robu.in/?s=${encodeURIComponent(mpn)}&post_type=product`), mpn);
 
 // ---------- Official APIs (enabled when keys are set) ----------
@@ -245,9 +259,10 @@ export const ADAPTERS = {
   digikey: { run: digikey, ready: needKey('DIGIKEY_CLIENT_ID', 'DIGIKEY_CLIENT_SECRET'), keys: 'DIGIKEY_CLIENT_ID, DIGIKEY_CLIENT_SECRET' },
   mouser: { run: mouser, ready: needKey('MOUSER_API_KEY'), keys: 'MOUSER_API_KEY' },
   element14: { run: element14, ready: needKey('ELEMENT14_API_KEY'), keys: 'ELEMENT14_API_KEY' },
-  evelta: { run: evelta, ready: needKey('TINYFISH_API_KEY'), keys: 'TINYFISH_API_KEY' },
-  octopart: { run: octopart, ready: needKey('TINYFISH_API_KEY'), keys: 'TINYFISH_API_KEY' },
-  robu: { run: robu, ready: needKey('TINYFISH_API_KEY'), keys: 'TINYFISH_API_KEY' },
+  evelta: { run: evelta, ready: () => true },
+  // Robu (Cloudflare challenge) and Octopart (JS-rendered) need TinyFish, which is off unless explicitly enabled.
+  octopart: { run: octopart, ready: tinyfishOn, keys: 'TINYFISH_API_KEY + TINYFISH_ENABLED=true' },
+  robu: { run: robu, ready: tinyfishOn, keys: 'TINYFISH_API_KEY + TINYFISH_ENABLED=true' },
 };
 
 // ---------- TinyFish agent (stealth browser) for sites that block plain fetch ----------
