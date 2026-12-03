@@ -81,7 +81,8 @@ npm test
 | DigiKey | [developer.digikey.com](https://developer.digikey.com): Product Information v4, client credentials | INR prices with `Locale-Site: IN` |
 | Mouser | [Mouser Search API](https://www.mouser.com/api-hub/) | INR, customs paid for India |
 | element14 | [partner.element14.com](https://partner.element14.com) | Uses the `in.element14.com` store |
-| Evelta, Robu, Octopart, deep search | [TinyFish](https://tinyfish.ai) | Page fetch + browser agent |
+| Evelta | none | Plain HTML search page |
+| Robu, Octopart, deep search | [TinyFish](https://tinyfish.ai) | **Off by default.** Set `TINYFISH_API_KEY` and `TINYFISH_ENABLED=true`; deep search is per-line, cache-first, capped by `DEEP_DAILY_CAP` (default 20/day) |
 
 The tax rules (GST 18%, BCD 10%, SWS, IGST) and shipping estimates assume delivery to India. They live in `public/cost.js` and `src/vendors.js` if you need other rules.
 

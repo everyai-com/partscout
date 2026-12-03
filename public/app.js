@@ -34,7 +34,7 @@ const need = (l) => Math.ceil(l.qty * (+st.boards || 1));
 
 // ---------- data ----------
 async function init() {
-  try { const v = await api('/api/vendors'); st.usdInr = v.usdInr; st.fxSource = v.fxSource; for (const x of v.vendors) st.vendors[x.id] = x; }
+  try { const v = await api('/api/vendors'); st.usdInr = v.usdInr; st.fxSource = v.fxSource; st.deepOn = !!v.deep; for (const x of v.vendors) st.vendors[x.id] = x; }
   catch (e) { st.err = 'Could not reach the PartScout server: ' + e.message; }
   await loadRecent();
   const id = new URLSearchParams(location.search).get('bom');
@@ -157,6 +157,7 @@ const ICON = {
 const GH = 'https://github.com/everyai-com/partscout';
 const GH_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>';
 const ghLink = (cls = '') => `<a class="gh ${cls}" href="${GH}" target="_blank" rel="noopener">${GH_ICON}<span>Open source · Contribute</span></a>`;
+const canDeep = () => st.deepOn && ['digikey', 'mouser', 'element14'].some((v) => !st.vendors[v]?.enabled);
 const toast = (t) => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove('on'), 2200); };
 
 // ---------- render ----------
@@ -278,7 +279,7 @@ const VIEWS = {
       return `<tr data-i="${i}" class="${st.drawer === i ? 'sel' : ''}"><td class="idx">${String(i + 1).padStart(2, '0')}</td>
         <td class="part"><div class="m">${esc(l.mpn)}</div><div class="d">${esc([l.manufacturer, l.description].filter(Boolean).join(' · '))}</div></td>
         <td class="r num">${need(l).toLocaleString()}</td>
-        <td>${s.pending ? '<span class="skel" style="width:90px;display:inline-block"></span>' : r ? vcell(r.o) : st.deep[l.mpn] && Object.values(st.deep[l.mpn]).some((x) => x.status === 'running') ? '<span class="muted">Deep search…</span>' : btn('Deep search', 'sm', `data-deep="${i}"`)}</td>
+        <td>${s.pending ? '<span class="skel" style="width:90px;display:inline-block"></span>' : r ? vcell(r.o) : st.deep[l.mpn] && Object.values(st.deep[l.mpn]).some((x) => x.status === 'running') ? '<span class="muted">Deep search…</span>' : canDeep() ? btn('Deep search', 'sm', `data-deep="${i}"`) : '<span class="faint">Not listed</span>'}</td>
         <td class="hide-m">${kindPill({ ...s, i })}</td>
         <td class="r num hide-m">${r ? inr(r.cost.total / r.cost.orderQty) : ''}</td>
         <td class="r num" style="font-weight:500">${r ? inr(r.cost.total, 0) : s.pending ? '<span class="skel" style="width:50px;display:inline-block"></span>' : '—'}</td>
@@ -314,7 +315,7 @@ const VIEWS = {
   vendors() {
     const cov = (id) => st.lines.filter((l) => st.quotes[l.mpn]?.results?.some((r) => r.vendor === id && r.offers.length)).length;
     const rows = Object.entries(st.vendors).map(([id, v]) => `<div class="row"><span class="vend">${vlogo(null, id)}<span><b style="font-weight:500">${esc(v.name)}</b><br><span class="muted" style="font-size:12px">${id === 'octopart' ? 'Arrow, Avnet, Newark, Future, Verical… via TinyFish' : ['evelta', 'robu'].includes(id) ? 'Store search via TinyFish' : id === 'lcsc' ? 'Public catalogue API' : 'Official API'}</span></span></span>
-      <span>${v.enabled ? pill('Live', 'g') : pill('Needs key', 'a')}</span><span class="muted">${v.origin === 'india' ? 'INR · GST only' : 'USD · import duty'}</span><span class="muted">${v.shipDays[0]}–${v.shipDays[1]} days</span>
+      <span>${v.enabled ? pill('Live', 'g') : pill('Off', '')}</span><span class="muted">${v.origin === 'india' ? 'INR · GST only' : 'USD · import duty'}</span><span class="muted">${v.shipDays[0]}–${v.shipDays[1]} days</span>
       <span class="muted">${v.currency === 'USD' ? '$' : '₹'}${v.ship.cost} shipping${v.ship.freeOver ? `, free over ${v.currency === 'USD' ? '$' : '₹'}${v.ship.freeOver.toLocaleString()}` : ''}</span><span class="num" style="text-align:right">${st.lines.length && Object.keys(st.quotes).length ? `${cov(id)}/${st.lines.length} parts` : ''}</span></div>`).join('');
     return { crumbs: [['Vendors']], body: `<div class="ph"><div><h1>Vendors</h1><div class="sub">Sources PartScout queries for every part. Keys live in the Cloudflare Secrets Store.</div></div></div>
       <div class="card list"><div class="row h"><span>Vendor</span><span>Status</span><span>Pricing</span><span>Delivery</span><span>Shipping</span><span style="text-align:right">Coverage</span></div>${rows}</div>` };
@@ -370,7 +371,7 @@ function renderDrawer() {
   }
   const dv = Object.keys(dq);
   if (!s.row || dv.length) {
-    body += `<div class="sec"><h4>Deep search</h4>${!s.row && !dv.length ? `<div class="banner a"><b>No vendor lists this part.</b> Deep search drives a browser on DigiKey, Mouser and element14 (about 2 min).<span class="act">${btn('Run deep search', 'primary sm', 'data-a="deep"')}</span></div>` : ''}
+    body += `<div class="sec"><h4>Deep search</h4>${!s.row && !dv.length && !canDeep() ? '<div class="banner a"><b>No vendor lists this part.</b> Check the MPN or try an alternative part.</div>' : ''}${!s.row && !dv.length && canDeep() ? `<div class="banner a"><b>No vendor lists this part.</b> Deep search drives a browser on DigiKey, Mouser and element14 (about 2 min).<span class="act">${btn('Run deep search', 'primary sm', 'data-a="deep"')}</span></div>` : ''}
       ${dv.map((v) => { const x = dq[v]; const offers = x.status === 'done' ? (st.quotes[l.mpn].results.find((rr) => rr.vendor === v)?.offers || []).filter((o) => o.via === 'agent') : [];
         return `<div class="offer" style="cursor:default"><div class="nm">${vlogo(null, v)}<div><b>${esc(st.vendors[v]?.name || v)}</b><small>${x.status === 'running' ? `Searching… ${x.elapsed || 0}s` : x.status === 'error' ? esc(x.note || 'Failed') : offers.length ? `${offers.length} found` : 'Not listed'}</small></div></div><span></span><span></span><span></span><span></span>
         <span style="text-align:right">${x.status === 'running' ? pill('Running', 'b') : x.status === 'error' ? pill('Failed', 'r') : offers.length ? pill('Found', 'g') : pill('None')}</span></div>`; }).join('')}</div>`;
@@ -508,7 +509,10 @@ async function fetchAll(refresh = false) {
 
 async function deepSearch(mpn) {
   const qte = st.quotes[mpn]; if (!qte) return;
-  const targets = ['digikey', 'mouser', 'element14'];
+  if (!st.deepOn) return toast('Deep search is turned off');
+  // Only vendors whose API didn't already answer are worth a browser run.
+  const targets = ['digikey', 'mouser', 'element14'].filter((v) => !st.vendors[v]?.enabled);
+  if (!targets.length) return toast('Every vendor API already searched this part');
   const d = (st.deep[mpn] ??= {});
   await Promise.all(targets.map(async (vendor) => {
     if (d[vendor]?.status === 'running') return;

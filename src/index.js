@@ -1,4 +1,4 @@
-import { ADAPTERS, VENDORS, AGENT_SITES, agentStart, agentPoll, norm } from './vendors.js';
+import { ADAPTERS, VENDORS, AGENT_SITES, agentStart, agentPoll, norm, tinyfishOn } from './vendors.js';
 
 const TTL = 24 * 3600 * 1000;
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
@@ -11,7 +11,7 @@ async function quoteVendor(env, vendor, mpn, refresh) {
   if (!a.ready(env)) {
     // No API key: serve what a browser-agent deep search found, else say how to get data.
     if (fresh) return { ...JSON.parse(row.json), cached: row.fetched_at };
-    return { vendor, status: 'needs_key', offers: [], note: `No API key (${a.keys})${AGENT_SITES[vendor] ? ' — deep search available' : ''}`, deep: !!AGENT_SITES[vendor] };
+    return { vendor, status: 'off', offers: [], note: `Off (needs ${a.keys})` };
   }
   if (!refresh && fresh) return { ...JSON.parse(row.json), cached: row.fetched_at };
   let res;
@@ -20,6 +20,8 @@ async function quoteVendor(env, vendor, mpn, refresh) {
     res = { vendor, status: offers.length ? 'ok' : 'none', offers };
   } catch (e) {
     const note = String(e.message || e).slice(0, 200);
+    // A revoked/invalid scraping key is a configuration state, not an outage: mark the vendor off quietly.
+    if (/HTTP 40[13]|unauthori[sz]ed|forbidden/i.test(note)) return { vendor, status: 'off', offers: [], note: 'Off (key rejected)' };
     // Vendor down: fall back to the last cached prices, however old, and say so.
     if (row) return { ...JSON.parse(row.json), status: 'error', stale: row.fetched_at, note };
     return { vendor, status: 'error', offers: [], note };
@@ -54,7 +56,7 @@ export default {
     const p = url.pathname;
     try {
       if (p === '/api/vendors') {
-        return json({ usdInr: await fxRate(env), fxSource: fxSource, vendors: Object.entries(VENDORS).map(([id, v]) => ({ id, ...v, enabled: ADAPTERS[id].ready(env), keys: ADAPTERS[id].keys || null })) });
+        return json({ usdInr: await fxRate(env), fxSource: fxSource, deep: tinyfishOn(env), vendors: Object.entries(VENDORS).map(([id, v]) => ({ id, ...v, enabled: ADAPTERS[id].ready(env), keys: ADAPTERS[id].keys || null })) });
       }
       if (p === '/api/quote' && req.method === 'POST') {
         const { mpn, vendors, refresh } = await req.json();
@@ -68,10 +70,17 @@ export default {
         const q = req.method === 'POST' ? await req.json() : Object.fromEntries(url.searchParams);
         const vendor = q.vendor, mpn = String(q.mpn || '').trim();
         if (!AGENT_SITES[vendor] || !mpn) return json({ error: 'vendor and mpn required' }, 400);
-        if (!env.TINYFISH_API_KEY) return json({ status: 'error', note: 'TINYFISH_API_KEY not set' });
+        if (!tinyfishOn(env)) return json({ status: 'off', note: 'Deep search is turned off' });
         const key = norm(mpn);
+        // Cache first: a deep result from the last 24h is reused, never re-run.
+        const hit = await env.DB.prepare('SELECT json, fetched_at FROM offers_cache WHERE vendor=? AND mpn=?').bind(vendor, key).first();
+        if (hit && Date.now() - hit.fetched_at < TTL && JSON.parse(hit.json).via === 'agent') return json({ status: 'done', result: JSON.parse(hit.json), cached: true });
         let run = await env.DB.prepare('SELECT * FROM agent_runs WHERE vendor=? AND mpn=?').bind(vendor, key).first();
-        if (req.method === 'POST' && (!run || (run.status !== 'running' && (q.force || run.status === 'error')) || Date.now() - run.started_at > 15 * 60e3)) {
+        if (req.method === 'POST' && (!run || run.status === 'error' || (run.status === 'running' && Date.now() - run.started_at > 15 * 60e3))) {
+          // Daily cap on browser-agent runs across all users.
+          const cap = +env.DEEP_DAILY_CAP || 20;
+          const used = (await env.DB.prepare('SELECT COUNT(*) n FROM agent_runs WHERE started_at > ?').bind(Date.now() - 864e5).first()).n;
+          if (used >= cap) return json({ status: 'error', note: `Daily deep-search limit reached (${cap}/day). Try tomorrow.` });
           const runId = await agentStart(env, vendor, mpn);
           await env.DB.prepare('INSERT OR REPLACE INTO agent_runs VALUES (?,?,?,?,?,?)').bind(vendor, key, runId, Date.now(), 'running', null).run();
           run = { run_id: runId, status: 'running', started_at: Date.now() };

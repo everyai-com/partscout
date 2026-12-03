@@ -4,6 +4,10 @@
 
 # TinyFish (https://tinyfish.ai): Evelta, Robu, Octopart distributor pages and deep search
 TINYFISH_API_KEY=
+# TinyFish is OFF unless this is true (it is paid per call). Enables Robu, Octopart and per-line deep search.
+TINYFISH_ENABLED=false
+# Max browser-agent deep searches per day across all users
+DEEP_DAILY_CAP=20
 
 # DigiKey Product Information v4 (https://developer.digikey.com), client-credentials app
 DIGIKEY_CLIENT_ID=
