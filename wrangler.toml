@@ -1,6 +1,7 @@
 name = "partscout"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
 account_id = "a54b12fe3ef06df16ff0041d79c18fc0"
 
 [assets]
@@ -42,3 +43,8 @@ secret_name = "partscout_digikey_client_secret"
 [[analytics_engine_datasets]]
 binding = "EVENTS"
 dataset = "partscout_events"
+
+# Cloudflare Browser Rendering: plain headless Chrome for Robu/Octopart pages on a per-line Deep search click.
+# No Workers AI is used anywhere in PartScout.
+[browser]
+binding = "BROWSER"

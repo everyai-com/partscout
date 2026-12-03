@@ -1,5 +1,6 @@
 import { searchParts, partInfo } from './search.js';
 import { collect, track, adminAuth, stats } from './analytics.js';
+import { browserDeep, BROWSER_SITES } from './browser.js';
 import { adminPage } from './admin.js';
 import { ADAPTERS, VENDORS, AGENT_SITES, agentStart, agentPoll, norm, tinyfishOn } from './vendors.js';
 
@@ -59,7 +60,7 @@ export default {
     const p = url.pathname;
     try {
       if (p === '/api/vendors') {
-        return json({ usdInr: await fxRate(env), fxSource: fxSource, deep: tinyfishOn(env), vendors: Object.entries(VENDORS).map(([id, v]) => ({ id, ...v, enabled: ADAPTERS[id].ready(env), keys: ADAPTERS[id].keys || null })) });
+        return json({ usdInr: await fxRate(env), fxSource: fxSource, deep: tinyfishOn(env) || !!env.BROWSER, deepMode: tinyfishOn(env) ? 'agent' : env.BROWSER ? 'browser' : null, vendors: Object.entries(VENDORS).map(([id, v]) => ({ id, ...v, enabled: ADAPTERS[id].ready(env), keys: ADAPTERS[id].keys || null })) });
       }
       if (p === '/api/t' && req.method === 'POST') { const body = await req.json().catch(() => ({})); ctx.waitUntil(collect(env, req, body).catch((e) => console.log('collect', e.message))); return new Response(null, { status: 204 }); }
       if (p === '/admin/stats' || p === '/admin/stats.json') {
@@ -94,6 +95,26 @@ export default {
         const list = (vendors?.length ? vendors : Object.keys(ADAPTERS)).filter((v) => ADAPTERS[v]);
         const results = await Promise.all(list.map((v) => quoteVendor(env, v, String(mpn).trim(), refresh)));
         return json({ mpn, results });
+      }
+      if (p === '/api/deep' && env.BROWSER && !tinyfishOn(env)) {
+        // Browser Rendering deep search: one click = Robu + Octopart pages for one MPN.
+        if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
+        const mpn = String((await req.json().catch(() => ({}))).mpn || '').trim().slice(0, 80);
+        if (!mpn) return json({ error: 'mpn required' }, 400);
+        const key = norm(mpn); const vendors = Object.keys(BROWSER_SITES);
+        const hits = await Promise.all(vendors.map((v) => env.DB.prepare('SELECT json, fetched_at FROM offers_cache WHERE vendor=? AND mpn=?').bind(v, key).first()));
+        if (hits.every((h) => h && Date.now() - h.fetched_at < TTL && JSON.parse(h.json).via === 'browser')) return json({ status: 'done', cached: true, results: hits.map((h) => JSON.parse(h.json)) });
+        const cap = +env.DEEP_DAILY_CAP || 30;
+        const used = (await env.DB.prepare("SELECT COUNT(*) n FROM agent_runs WHERE vendor='browser' AND started_at > ?").bind(Date.now() - 864e5).first()).n;
+        if (used >= cap) return json({ status: 'error', note: `Daily deep-search limit reached (${cap}/day). Try tomorrow.` });
+        await env.DB.prepare('INSERT OR REPLACE INTO agent_runs VALUES (?,?,?,?,?,?)').bind('browser', key, 'br-' + Date.now(), Date.now(), 'running', null).run();
+        ctx.waitUntil(track(env, req, 'deep_search', { detail: mpn }).catch(() => {}));
+        let results;
+        try { results = await browserDeep(env, mpn); }
+        catch (e) { await env.DB.prepare("UPDATE agent_runs SET status='error', note=? WHERE vendor='browser' AND mpn=?").bind(String(e.message).slice(0, 200), key).run(); return json({ status: 'error', note: 'Browser unavailable: ' + String(e.message).slice(0, 120) }); }
+        for (const r of results) if (r.status !== 'error') await env.DB.prepare('INSERT OR REPLACE INTO offers_cache (vendor, mpn, fetched_at, json) VALUES (?,?,?,?)').bind(r.vendor, key, Date.now(), JSON.stringify(r)).run();
+        await env.DB.prepare("UPDATE agent_runs SET status='done' WHERE vendor='browser' AND mpn=?").bind(key).run();
+        return json({ status: 'done', results });
       }
       if (p === '/api/deep') {
         // Browser-agent search for vendors without API keys. POST starts (or reuses) a run, GET polls it.
