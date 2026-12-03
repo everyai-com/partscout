@@ -160,3 +160,6 @@ table.dt{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
 .pgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}.h4{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:0 0 8px}
 .spec{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid var(--border);font-size:12.5px}.spec:last-child{border-bottom:0}.spec span:last-child{text-align:right}
 @media (max-width:800px){.srow{grid-template-columns:1fr 90px}.srow>*:nth-child(2),.srow>*:nth-child(4),.srow>*:nth-child(5){display:none}.pgrid{grid-template-columns:1fr}.kpis{grid-template-columns:1fr 1fr!important}}
+.recnote{position:fixed;left:16px;bottom:16px;z-index:65;max-width:420px;background:var(--text);color:#fff;padding:10px 12px;border-radius:10px;box-shadow:var(--shadow-lg);font-size:12.5px;display:flex;gap:10px;align-items:center}
+.recnote button{background:#fff;color:var(--text);border:0;border-radius:6px;padding:4px 10px;font:600 12px var(--font);cursor:pointer}
+@media (max-width:800px){.recnote{left:8px;right:8px;bottom:70px;max-width:none}}

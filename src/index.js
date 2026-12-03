@@ -2,6 +2,7 @@ import { searchParts, partInfo } from './search.js';
 import { collect, track, adminAuth, stats } from './analytics.js';
 import { browserDeep, BROWSER_SITES } from './browser.js';
 import { adminPage } from './admin.js';
+import { ingest, events as recEvents, listPage, replayPage, purge } from './recordings.js';
 import { ADAPTERS, VENDORS, AGENT_SITES, agentStart, agentPoll, norm, tinyfishOn } from './vendors.js';
 
 const TTL = 24 * 3600 * 1000;
@@ -63,6 +64,15 @@ export default {
         return json({ usdInr: await fxRate(env), fxSource: fxSource, deep: tinyfishOn(env) || !!env.BROWSER, deepMode: tinyfishOn(env) ? 'agent' : env.BROWSER ? 'browser' : null, vendors: Object.entries(VENDORS).map(([id, v]) => ({ id, ...v, enabled: ADAPTERS[id].ready(env), keys: ADAPTERS[id].keys || null })) });
       }
       if (p === '/api/t' && req.method === 'POST') { const body = await req.json().catch(() => ({})); ctx.waitUntil(collect(env, req, body).catch((e) => console.log('collect', e.message))); return new Response(null, { status: 204 }); }
+      const rm = p.match(/^\/api\/rec\/([\w-]+)\/(\d+)$/);
+      if (rm && req.method === 'POST') return new Response(null, { status: await ingest(env, req, rm[1], +rm[2], await req.arrayBuffer()) });
+      if (p.startsWith('/admin/sessions') || p.startsWith('/admin/replay/')) {
+        if (!adminAuth(env, req)) return new Response('Authentication required', { status: 401, headers: { 'www-authenticate': 'Basic realm="PartScout admin"' } });
+        const html = (h) => new Response(h, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+        if (p === '/admin/sessions') { ctx.waitUntil(purge(env)); return html(await listPage(env)); }
+        const sid = p.slice('/admin/replay/'.length);
+        return sid.endsWith('.json') ? json(await recEvents(env, sid.slice(0, -5))) : html(replayPage(sid));
+      }
       if (p === '/admin/stats' || p === '/admin/stats.json') {
         if (!adminAuth(env, req)) return new Response('Authentication required', { status: 401, headers: { 'www-authenticate': 'Basic realm="PartScout admin"' } });
         const data = await stats(env, Math.min(90, +url.searchParams.get('days') || 7));
