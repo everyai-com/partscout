@@ -1,3 +1,4 @@
+import { searchParts, partInfo } from './search.js';
 import { ADAPTERS, VENDORS, AGENT_SITES, agentStart, agentPoll, norm, tinyfishOn } from './vendors.js';
 
 const TTL = 24 * 3600 * 1000;
@@ -57,6 +58,26 @@ export default {
     try {
       if (p === '/api/vendors') {
         return json({ usdInr: await fxRate(env), fxSource: fxSource, deep: tinyfishOn(env), vendors: Object.entries(VENDORS).map(([id, v]) => ({ id, ...v, enabled: ADAPTERS[id].ready(env), keys: ADAPTERS[id].keys || null })) });
+      }
+      if (p === '/api/search') {
+        const q = (url.searchParams.get('q') || '').trim().slice(0, 80);
+        if (q.length < 2) return json({ results: [] });
+        const ck = `search:${q.toLowerCase()}`;
+        const row = await env.DB.prepare('SELECT json, fetched_at FROM offers_cache WHERE vendor=? AND mpn=?').bind('_search', ck).first();
+        if (row && Date.now() - row.fetched_at < 6 * 3600e3) return json(JSON.parse(row.json));
+        const res = { q, results: await searchParts(q, env) };
+        await env.DB.prepare('INSERT OR REPLACE INTO offers_cache (vendor, mpn, fetched_at, json) VALUES (?,?,?,?)').bind('_search', ck, Date.now(), JSON.stringify(res)).run();
+        return json(res);
+      }
+      if (p === '/api/part') {
+        const mpn = (url.searchParams.get('mpn') || '').trim().slice(0, 80);
+        if (!mpn) return json({ error: 'mpn required' }, 400);
+        const ck = `part:${norm(mpn)}`;
+        const row = await env.DB.prepare('SELECT json, fetched_at FROM offers_cache WHERE vendor=? AND mpn=?').bind('_part', ck).first();
+        if (row && Date.now() - row.fetched_at < TTL) return json(JSON.parse(row.json));
+        const res = await partInfo(mpn, env);
+        await env.DB.prepare('INSERT OR REPLACE INTO offers_cache (vendor, mpn, fetched_at, json) VALUES (?,?,?,?)').bind('_part', ck, Date.now(), JSON.stringify(res)).run();
+        return json(res);
       }
       if (p === '/api/quote' && req.method === 'POST') {
         const { mpn, vendors, refresh } = await req.json();

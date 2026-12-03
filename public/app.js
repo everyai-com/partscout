@@ -148,6 +148,7 @@ const vcell = (o) => `<span class="vend">${vlogo(o)}${esc(vname(o))}</span>`;
 const pill = (t, k = '') => `<span class="pill ${k}">${esc(t)}</span>`;
 const kindPill = (s) => (s.pending ? '<span class="skel" style="width:90px;display:inline-block"></span>' : !s.row ? pill('No offer', 'r') : s.kind === 'warn' ? pill(s.reason, 'a') : st.picks[s.i] ? pill('Your pick', 'b') : pill(s.reason, 'g'));
 const ICON = {
+  search: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>',
   boms: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2.5" y="2" width="11" height="12" rx="2"/><path d="M5 5.5h6M5 8h6M5 10.5h4"/></svg>',
   order: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 3h2l1.5 7.5h7L14 5H5"/><circle cx="6.5" cy="13" r="1"/><circle cx="11.5" cy="13" r="1"/></svg>',
   vendors: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 6l1.2-3.5h9.6L14 6M2 6h12v7.5H2zM6 13.5V10h4v3.5"/></svg>',
@@ -170,9 +171,9 @@ function render() {
   renderNav(); v.bind?.(); bindCommon(); renderDrawer();
 }
 function renderNav() {
-  const hasBom = st.lines.length > 0; const sec = { boms: ['boms', 'upload', 'reading', 'map', 'bom'], order: ['order'], vendors: ['vendors'], settings: ['settings'] };
+  const hasBom = st.lines.length > 0; const sec = { search: ['search', 'part'], boms: ['boms', 'upload', 'reading', 'map', 'bom'], order: ['order'], vendors: ['vendors'], settings: ['settings'] };
   const on = (k) => (sec[k].includes(st.view) ? 'on' : '');
-  $('#nav').innerHTML = [['boms', 'BOMs', st.recent?.length || ''], ...(hasBom ? [['order', 'Order', Object.keys(totals().by).length || '']] : []), ['vendors', 'Vendors', Object.values(st.vendors).filter((v) => v.enabled).length], ['settings', 'Settings', '']]
+  $('#nav').innerHTML = [['search', 'Part search', ''], ['boms', 'BOMs', st.recent?.length || ''], ...(hasBom ? [['order', 'Order', Object.keys(totals().by).length || '']] : []), ['vendors', 'Vendors', Object.values(st.vendors).filter((v) => v.enabled).length], ['settings', 'Settings', '']]
     .map(([k, t, c]) => `<a class="${on(k)}" data-a="nav" data-v="${k === 'boms' ? (hasBom ? 'bom' : 'boms') : k}">${ICON[k]}${t}<span class="ct">${c}</span></a>`).join('');
   $('#recent').innerHTML = (st.recent || []).slice(0, 12).map((b) => `<a class="${b.id === st.bomId ? 'on' : ''}" data-a="openbom" data-id="${b.id}">${esc(b.name || 'Untitled BOM')}</a>`).join('') || '<span class="faint" style="padding:4px 8px;font-size:12px">No saved BOMs yet</span>';
   const live = Object.values(st.vendors).filter((v) => v.enabled).length;
@@ -182,13 +183,46 @@ function go(view) { st.view = view; st.menu = false; $('#sb').classList.remove('
 
 const steps = (n) => `<div class="steps">${['Upload', 'Map columns', 'Review picks'].map((t, i) => `<div data-n="${i + 1}" class="${i + 1 < n ? 'done' : i + 1 === n ? 'on' : ''}">${t}</div>`).join('')}</div>`;
 
+const lifePill = (l) => (!l ? '' : pill(l, l === 'Active' ? 'g' : l === 'Obsolete' ? 'r' : 'a'));
+const searchBox = (big) => `<form class="psearch ${big ? 'big' : ''}" data-form="search"><svg width="15" height="15" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><input name="q" placeholder="Search a part: MPN or keyword, e.g. ESP32-S3, 10uF 0603" value="${esc(st.sq || '')}" autocomplete="off">${btn('Search', 'primary sm', 'type="submit"')}</form>`;
+
 const VIEWS = {
+  search() {
+    const r = st.sres; const q = st.sq || '';
+    let body = `<div class="ph"><div><h1>Part search</h1><div class="sub">Live from DigiKey, Mouser, element14 and LCSC. Check price, stock and lifecycle before you design a part in.</div></div></div>${searchBox(true)}`;
+    if (st.sloading) body += `<div class="card" style="margin-top:14px">${Array.from({ length: 6 }, () => '<div class="srow"><span class="skel" style="width:160px"></span><span class="skel" style="width:280px"></span><span class="skel" style="width:60px"></span></div>').join('')}</div>`;
+    else if (r && !r.length) body += `<div class="card empty" style="margin-top:14px"><h2>No parts found for “${esc(q)}”</h2><p>Try the exact manufacturer part number, or fewer keywords (e.g. “10uF 0603 25V”).</p></div>`;
+    else if (r) body += `<div class="card" style="margin-top:14px"><div class="srow h"><span>Part</span><span>Description</span><span>Lifecycle</span><span class="r">Stock</span><span>Found at</span></div>${r.map((p, k) => `<div class="srow" data-a="openpart" data-mpn="${esc(p.mpn)}"><span><b class="mono">${esc(p.mpn)}</b><br><span class="muted" style="font-size:12px">${esc(p.manufacturer)}</span></span><span class="muted ell">${esc(p.description)}</span><span>${lifePill(p.lifecycle) || '<span class="faint">—</span>'}</span><span class="r num">${p.stockTotal ? p.stockTotal.toLocaleString() : '—'}</span><span class="muted" style="font-size:12px">${esc(p.sources.join(', '))}</span></div>`).join('')}</div>`;
+    return { crumbs: [['Search']], body };
+  },
+  part() {
+    const P = st.pdata || {}; const meta = P.part || {}; const mpn = st.pmpn; const qty = st.pqty;
+    const q = st.pquote; const rows = (q?.results || []).flatMap((r) => r.offers.map((o) => ({ o, c: landed(o, qty, st.vendors[o.vendor], st.usdInr) }))).filter((x) => x.c).sort((a, b) => (a.c.inStock === false) - (b.c.inStock === false) || a.c.total - b.c.total);
+    const best = rows[0];
+    const offers = !q ? `<div style="padding:14px">${Array.from({ length: 4 }, () => '<div class="skel" style="margin:12px 0"></div>').join('')}</div>` : !rows.length ? '<div class="empty" style="padding:30px"><h2>No vendor has this part right now</h2><p>Check alternatives below.</p></div>'
+      : `<table class="dt"><thead><tr><th>Vendor</th><th>SKU</th><th class="r">Stock</th><th class="r">MOQ</th><th class="r">Order qty</th><th class="r">Unit landed</th><th class="r">Total landed</th><th>Arrives</th><th class="hide-m">Price breaks</th><th></th></tr></thead><tbody>${rows.map((x) => { const d = arrive(x.c.days); const fx = x.o.currency === 'USD' ? st.usdInr : 1;
+        return `<tr class="${x === best ? 'sel' : ''}"><td>${vcell(x.o)}</td><td class="mono muted">${esc(x.o.sku || '')}</td><td class="r num">${x.o.stock == null ? '—' : x.o.stock.toLocaleString()}</td><td class="r num">${x.o.moq}</td><td class="r num">${x.c.orderQty.toLocaleString()}</td><td class="r num">${inr(x.c.total / x.c.orderQty)}</td><td class="r num" style="font-weight:600">${inr(x.c.total, 0)}</td><td>${d ? fmtDate(d) : '—'}${x.c.inStock === false ? ' ' + pill('short', 'a') : ''}</td>
+        <td class="hide-m muted num" style="font-size:11.5px">${[...x.o.priceBreaks].sort((a, b) => a.qty - b.qty).slice(0, 5).map((b) => `${b.qty}+ ${inr(b.price * fx)}`).join(' · ')}</td><td><a href="${esc(x.o.url)}" target="_blank" rel="noopener">Open ↗</a></td></tr>`; }).join('')}</tbody></table>`;
+    const alts = (P.alternatives || []).map((a) => `<div class="srow" data-a="openpart" data-mpn="${esc(a.mpn)}" style="grid-template-columns:1.2fr 1fr 2fr 90px"><span class="mono"><b>${esc(a.mpn)}</b></span><span class="muted">${esc(a.manufacturer)}</span><span>${pill(a.type)} <span class="muted ell">${esc(typeof a.description === 'string' ? a.description : '')}</span></span><span class="r num">${a.stock != null ? a.stock.toLocaleString() : ''}</span></div>`).join('');
+    const kpi = (k, v, sub) => `<div class="card kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
+    const body = `<div class="ph"><div><h1 class="mono" style="font-size:20px">${esc(mpn)}</h1><div class="sub">${esc([meta.manufacturer, meta.category].filter(Boolean).join(' · '))}</div>
+        <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${lifePill(meta.lifecycle) || (st.pdata ? pill('Lifecycle unknown') : '')}${meta.datasheet ? `<a href="${esc(meta.datasheet)}" target="_blank" rel="noopener">Datasheet ↗</a>` : ''}<span class="muted ell" style="max-width:620px">${esc(meta.description || '')}</span></div></div>
+        <div class="right"><label class="muted" style="display:flex;align-items:center;gap:6px">Qty <input class="input" type="number" id="pqty" min="1" value="${qty}" style="width:100px"></label>${btn('Add to BOM', 'primary', 'data-a="addbom"')}</div></div>
+      ${meta.lifecycle && meta.lifecycle !== 'Active' ? `<div class="banner a"><b>${esc(meta.lifecycle)}.</b> Not a good choice for a new design${(P.alternatives || []).length ? ', see alternatives below' : ''}.</div>` : ''}
+      <div class="kpis" style="grid-template-columns:repeat(4,1fr)">${kpi('Best landed', best ? inr(best.c.total, 0) : '—', best ? `${vname(best.o)} · ${inr(best.c.total / best.c.orderQty)}/unit` : '')}${kpi('Vendors with stock', rows.filter((x) => x.c.inStock !== false).length, `${rows.length} offers total`)}
+        ${kpi('Total stock', rows.reduce((a, x) => a + (x.o.stock || 0), 0).toLocaleString(), 'across listed vendors')}${kpi('Fastest arrival', rows.length ? (() => { const d = Math.min(...rows.filter((x) => x.c.inStock !== false).map((x) => x.c.days ?? 999)); return d < 999 ? fmtDate(arrive(d)) : '—'; })() : '—', 'in stock offers')}</div>
+      <div class="tablewrap" style="max-height:none">${offers}</div>
+      <div class="pgrid">${meta.params?.length ? `<div class="card" style="padding:14px 16px"><h4 class="h4">Specifications</h4>${meta.params.map(([k, v]) => `<div class="spec"><span class="muted">${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</div>` : ''}
+      <div class="card" style="padding:14px 16px"><h4 class="h4">Alternatives & equivalents</h4>${!st.pdata ? '<div class="skel"></div>' : alts || '<span class="muted">No substitutes listed by DigiKey or Mouser.</span>'}</div></div>
+      <div class="foot">Landed for ${qty.toLocaleString()} units: GST for India-billed vendors, BCD + SWS + IGST for imports, shipping not included (it depends on your whole order).</div>`;
+    return { crumbs: [['Search', 'nav-search'], [mpn]], body, bind() { $('#pqty').onchange = (e) => { st.pqty = Math.max(1, +e.target.value || 1); render(); }; } };
+  },
   boms() {
     const list = st.recent || [];
-    const body = list.length ? `<div class="ph"><div><h1>BOMs</h1><div class="sub">Saved bills of materials. Prices refresh when you open one.</div></div><div class="right">${ghLink('pillgh')}${btn('New BOM', 'primary', 'data-a="newbom"')}</div></div>
+    const body = list.length ? `${searchBox()}<div class="ph" style="margin-top:20px"><div><h1>BOMs</h1><div class="sub">Saved bills of materials. Prices refresh when you open one.</div></div><div class="right">${ghLink('pillgh')}${btn('New BOM', 'primary', 'data-a="newbom"')}</div></div>
       <div class="card list"><div class="row h" style="grid-template-columns:1fr 160px 120px"><span>Name</span><span>Saved</span><span></span></div>
       ${list.map((b) => `<div class="row" style="grid-template-columns:1fr 160px 120px;cursor:pointer" data-a="openbom" data-id="${b.id}"><span class="vend">${ICON.boms}${esc(b.name || 'Untitled BOM')}</span><span class="muted">${new Date(b.created_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span><span class="r" style="text-align:right">${btn('Open', 'sm')}</span></div>`).join('')}</div>`
-      : `<div class="card empty" style="margin-top:40px"><div class="ic">${ICON.upload}</div><h2>Source your first BOM</h2><p>Upload an Excel or CSV bill of materials. PartScout finds every part across DigiKey, Mouser, LCSC, element14, Robu, Evelta and Octopart distributors, then picks a vendor per line by landed cost and arrival date.</p>
+      : `${searchBox(true)}<div class="card empty" style="margin-top:20px"><div class="ic">${ICON.upload}</div><h2>Source your first BOM</h2><p>Upload an Excel or CSV bill of materials. PartScout finds every part across DigiKey, Mouser, LCSC, element14, Robu, Evelta and Octopart distributors, then picks a vendor per line by landed cost and arrival date.</p>
         <div style="display:flex;gap:8px;justify-content:center">${btn('Upload BOM', 'primary', 'data-a="newbom"')}${btn('Try the sample BOM', '', 'data-a="sample"')}</div>
         <div style="margin-top:22px">${ghLink('pillgh')}</div><p class="faint" style="margin:8px auto 0;font-size:12px">MIT licensed. Self-host it with your own vendor keys, or add a distributor.</p></div>`;
     return { body, crumbs: [['BOMs']], actions: '' };
@@ -386,7 +420,8 @@ function renderDrawer() {
 
 // ---------- command palette ----------
 function cmdItems() {
-  const items = [
+  const cq = ($('#cq')?.value || '').trim();
+  const items = [...(cq.length > 1 ? [{ g: 'Part search', t: `Search vendors for “${cq}”`, a: () => runSearch(cq) }] : []),
     { g: 'Actions', t: 'New BOM', a: () => ACTIONS.newbom() }, { g: 'Actions', t: 'Try the sample BOM', a: () => ACTIONS.sample() },
     ...(st.lines.length ? [{ g: 'Actions', t: 'Export Excel', a: () => ACTIONS.xlsx() }, { g: 'Actions', t: 'Save & share link', a: () => ACTIONS.save() }, { g: 'Actions', t: 'Review order', a: () => go('order') },
       ...MODES.map(([k, t]) => ({ g: 'Optimise', t: `Optimise for ${t.toLowerCase()}`, a: () => { st.mode = k; go('bom'); } })),
@@ -400,7 +435,7 @@ function openCmdk() {
   const el = $('#cmdk'); el.classList.add('on'); el.innerHTML = '<div class="box"><input id="cq" placeholder="Search parts, vendors, actions…" autocomplete="off"><div class="res" id="cres"></div></div>';
   let sel = 0; let list = [];
   const draw = () => {
-    const q = $('#cq').value.toLowerCase(); list = cmdItems().filter((x) => !q || `${x.t} ${x.m || ''}`.toLowerCase().includes(q)).slice(0, 40); sel = Math.min(sel, Math.max(0, list.length - 1));
+    const q = $('#cq').value.toLowerCase(); list = cmdItems().filter((x) => !q || x.g === 'Part search' || `${x.t} ${x.m || ''}`.toLowerCase().includes(q)).slice(0, 40); sel = Math.min(sel, Math.max(0, list.length - 1));
     let g = ''; $('#cres').innerHTML = list.map((x, k) => `${x.g !== g ? `<div class="grp">${(g = x.g)}</div>` : ''}<div class="it ${k === sel ? 'on' : ''}" data-k="${k}">${x.g === 'Parts' ? `<span class="mono">${esc(x.t)}</span>` : esc(x.t)}<span class="meta">${esc(x.m || '')}</span></div>`).join('') || '<div class="grp">No results</div>';
     $('#cres').querySelectorAll('.it').forEach((e) => e.onclick = () => run(+e.dataset.k));
   };
@@ -436,7 +471,30 @@ function bindBom() {
 async function loadRecent() { try { st.recent = await api('/api/boms'); } catch { st.recent = []; } }
 async function openBom(id) { history.replaceState(null, '', '?bom=' + id); st.drawer = null; await loadSaved(id); }
 
+async function runSearch(q) {
+  st.sq = q.trim(); if (st.sq.length < 2) return; st.sloading = true; st.sres = null; go('search');
+  try { st.sres = (await api('/api/search?q=' + encodeURIComponent(st.sq))).results; } catch (e) { st.sres = []; toast('Search failed: ' + e.message); }
+  st.sloading = false; if (st.view === 'search') render();
+  if (st.sres?.length === 1 || (st.sres?.[0] && norm(st.sres[0].mpn) === norm(st.sq))) openPart(st.sres[0].mpn);
+}
+async function openPart(mpn) {
+  st.pmpn = mpn; st.pdata = null; st.pquote = null; st.pqty = st.pqty || 100; go('part');
+  api('/api/part?mpn=' + encodeURIComponent(mpn)).then((d) => { if (st.pmpn === mpn) { st.pdata = d; render(); } }).catch(() => { st.pdata = { part: null, alternatives: [] }; render(); });
+  api('/api/quote', { method: 'POST', body: JSON.stringify({ mpn, vendors: ['lcsc', 'digikey', 'mouser', 'element14', 'evelta'] }) }).then((q) => { if (st.pmpn === mpn) { st.pquote = q; render(); } }).catch(() => { st.pquote = { results: [] }; render(); });
+}
+const norm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+document.addEventListener('submit', (e) => { const f = e.target.closest('[data-form="search"]'); if (f) { e.preventDefault(); runSearch(f.q.value); } });
+
 const ACTIONS = {
+  openpart: (b) => openPart(b.dataset.mpn),
+  addbom: () => {
+    const meta = st.pdata?.part || {};
+    const line = { mpn: st.pmpn, qty: 1, manufacturer: meta.manufacturer || '', description: meta.description || '', refdes: '', package: '' };
+    if (!st.lines.length) { Object.assign(st, { name: 'Quick picks', bomId: null, saved: null, lines: [], quotes: {}, picks: {}, deep: {} }); st.boards = st.pqty; }
+    if (st.lines.some((l) => norm(l.mpn) === norm(line.mpn))) { toast('Already in this BOM'); return go('bom'); }
+    st.lines.push(line); if (st.pquote) st.quotes[line.mpn] = st.pquote;
+    toast(`Added to ${st.name || 'BOM'}`); go('bom');
+  },
   newbom: () => { st.err = ''; st.drawer = null; go('upload'); },
   menu: () => $('#sb').classList.toggle('on'),
   cmdk: () => openCmdk(),
