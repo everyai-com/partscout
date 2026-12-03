@@ -19,7 +19,7 @@ export async function browserDeep(env, mpn) {
         for (let i = 0; i < 4; i++) { const t = await page.title(); if (!/just a moment|attention required/i.test(t)) break; await new Promise((r) => setTimeout(r, 2500)); }
         const text = await page.evaluate(() => document.body.innerText);
         const offers = s.parse(text, mpn).map((o) => ({ ...o, via: 'browser' }));
-        return { vendor, status: offers.length ? 'ok' : 'none', offers, via: 'browser' };
+        return { vendor, status: offers.length ? 'ok' : 'none', offers, via: 'browser', note: offers.length ? '' : `${(await page.title()).slice(0, 60)} | ${text.length} chars` };
       } catch (e) {
         return { vendor, status: 'error', offers: [], via: 'browser', note: String(e.message || e).slice(0, 120) };
       } finally { await page.close().catch(() => {}); }
