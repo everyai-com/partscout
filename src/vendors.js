@@ -134,7 +134,7 @@ const robu = async (mpn, env) => parseRobu(await tinyFetch(env, `https://robu.in
 function needKey(...names) { return (env) => names.every((n) => env[n]); }
 
 let dkToken = null;
-async function digikeyToken(env) {
+export async function digikeyToken(env) {
   if (dkToken && dkToken.exp > Date.now() + 30e3) return dkToken.v;
   const j = await fetch('https://api.digikey.com/v1/oauth2/token', {
     method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
