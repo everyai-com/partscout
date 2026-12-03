@@ -159,6 +159,13 @@ const GH = 'https://github.com/everyai-com/partscout';
 const GH_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>';
 const ghLink = (cls = '') => `<a class="gh ${cls}" href="${GH}" target="_blank" rel="noopener">${GH_ICON}<span>Open source · Contribute</span></a>`;
 const canDeep = () => st.deepOn && ['digikey', 'mouser', 'element14'].some((v) => !st.vendors[v]?.enabled);
+// Cookieless first-party analytics: random per-tab session id, no personal data.
+const SID = (sessionStorage.ps_sid ||= crypto.randomUUID().slice(0, 12)); const T0 = Date.now();
+const beacon = (b) => { try { navigator.sendBeacon('/api/t', new Blob([JSON.stringify({ sid: SID, ...b })], { type: 'application/json' })); } catch { /* ignore */ } };
+const ev = (name, detail = '') => beacon({ type: 'event', name, detail: String(detail).slice(0, 120) });
+beacon({ type: 'start', ref: document.referrer });
+setInterval(() => document.visibilityState === 'visible' && beacon({ type: 'ping', dur: Date.now() - T0 }), 15000);
+addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && beacon({ type: 'ping', dur: Date.now() - T0 }));
 const toast = (t) => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove('on'), 2200); };
 
 // ---------- render ----------
@@ -478,6 +485,7 @@ async function runSearch(q) {
   if (st.sres?.length === 1 || (st.sres?.[0] && norm(st.sres[0].mpn) === norm(st.sq))) openPart(st.sres[0].mpn);
 }
 async function openPart(mpn) {
+  ev('part_viewed', mpn);
   st.pmpn = mpn; st.pdata = null; st.pquote = null; st.pqty = st.pqty || 100; go('part');
   api('/api/part?mpn=' + encodeURIComponent(mpn)).then((d) => { if (st.pmpn === mpn) { st.pdata = d; render(); } }).catch(() => { st.pdata = { part: null, alternatives: [] }; render(); });
   api('/api/quote', { method: 'POST', body: JSON.stringify({ mpn, vendors: ['lcsc', 'digikey', 'mouser', 'element14', 'evelta'] }) }).then((q) => { if (st.pmpn === mpn) { st.pquote = q; render(); } }).catch(() => { st.pquote = { results: [] }; render(); });
@@ -492,7 +500,7 @@ const ACTIONS = {
     const line = { mpn: st.pmpn, qty: 1, manufacturer: meta.manufacturer || '', description: meta.description || '', refdes: '', package: '' };
     if (!st.lines.length) { Object.assign(st, { name: 'Quick picks', bomId: null, saved: null, lines: [], quotes: {}, picks: {}, deep: {} }); st.boards = st.pqty; }
     if (st.lines.some((l) => norm(l.mpn) === norm(line.mpn))) { toast('Already in this BOM'); return go('bom'); }
-    st.lines.push(line); if (st.pquote) st.quotes[line.mpn] = st.pquote;
+    ev('add_to_bom', line.mpn); st.lines.push(line); if (st.pquote) st.quotes[line.mpn] = st.pquote;
     toast(`Added to ${st.name || 'BOM'}`); go('bom');
   },
   newbom: () => { st.err = ''; st.drawer = null; go('upload'); },
@@ -519,7 +527,7 @@ const ACTIONS = {
   takedate: (b) => { st.needBy = b.dataset.d; render(); },
   cleardl: () => { st.mode = 'cheapest'; render(); },
   retry: () => fetchAll(true),
-  xlsx: () => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows()), 'Order'); XLSX.writeFile(wb, `partscout-${(st.name || 'bom').replace(/\.\w+$/, '')}.xlsx`); toast('Excel exported'); },
+  xlsx: () => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows()), 'Order'); ev('export_excel', st.lines.length); XLSX.writeFile(wb, `partscout-${(st.name || 'bom').replace(/\.\w+$/, '')}.xlsx`); toast('Excel exported'); },
   print: () => window.print(),
   save: async () => {
     try {
@@ -545,7 +553,7 @@ async function readFile(f) {
     st.rows = XLSX.utils.sheet_to_json(wb.Sheets[sheet], { header: 1, defval: '', raw: false }).filter((r) => r.some((c) => String(c ?? '').trim()));
     if (!st.rows.length) throw new Error('The sheet is empty.');
     await step('Finding part numbers', 80);
-    st.det = detectColumns(st.rows); st.lines = extractLines(st.rows, st.det);
+    st.det = detectColumns(st.rows); st.lines = extractLines(st.rows, st.det); ev('bom_uploaded', `${st.lines.length} lines`);
     st.readSteps.forEach((s) => (s[1] = true)); st.readPct = 100; st.quotes = {}; st.picks = {}; st.deep = {};
     go('map');
   } catch (e) { st.err = `Couldn’t read ${f.name}.|${e.message}`; go('upload'); }
@@ -592,6 +600,7 @@ function exportRows() {
       'Line landed (INR)': r ? +r.cost.total.toFixed(2) : '', Stock: r?.o.stock ?? '', Arrives: r && r.cost.days != null ? iso(arrive(r.cost.days)) : '', Link: r?.o.url || '' }; });
 }
 function cartCsv(g) {
+  ev('export_cart', groupName(g));
   const v = totals().by[g]; if (!v) return;
   const rows = v.lines.map(({ i, s }) => ({ 'Vendor part #': s.row.o.sku, 'Manufacturer part #': st.lines[i].mpn, Quantity: s.row.cost.orderQty, 'Customer reference': st.lines[i].refdes || `L${i + 1}`, 'Unit price': unitPrice(s.row), Currency: s.row.o.currency, Link: s.row.o.url }));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(rows))], { type: 'text/csv' }));
